@@ -698,6 +698,7 @@ arcv_sched_adjust_priority (rtx_insn *insn, int priority)
   return priority;
 }
 
+<<<<<<< HEAD
 /* Return the multiply of the fused mul+add group whose add is DEP_INSN if
    DEP_TYPE is a true dependence, otherwise NULL.  */
 
@@ -713,6 +714,32 @@ arcv_fused_mult_add_producer (int dep_type, rtx_insn *dep_insn)
     return NULL;
 
   return mul;
+=======
+/* Return true if INSN has a true dependence of type DEP_TYPE on DEP_INSN
+   and DEP_INSN is the low part of a bonded mulh/mul pair.  */
+
+static bool
+arcv_depends_on_lowpart_bonded_mul_p (rtx_insn *insn, int dep_type,
+				      rtx_insn *dep_insn)
+{
+  if (dep_type != REG_DEP_TRUE
+      || !riscv_fusion_enabled_p (RISCV_FUSE_MULH_MUL))
+    return false;
+
+  rtx_insn *prev_insn = prev_nonnote_nondebug_insn_bb (dep_insn);
+  if (!prev_insn
+      || riscv_get_fusion_pair_type (prev_insn, dep_insn)
+	 != RISCV_FUSE_MULH_MUL)
+    return false;
+
+  if (dump_file)
+    fprintf (dump_file,
+	     "ARCV_BONDED_MUL_ADJUST_COST\t insn: %d, high_part: %d, "
+	     "low_part: %d\n",
+	     INSN_UID (insn), INSN_UID (prev_insn), INSN_UID (dep_insn));
+
+  return true;
+>>>>>>> d3be88ddf2f (riscv: rpx100: emit mulh(s/u) mul pairs in that order)
 }
 
 /* Adjust scheduling cost for ARCV fusion.  */
@@ -721,10 +748,17 @@ int
 arcv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn,
 			int cost)
 {
+<<<<<<< HEAD
   /* The result of a fused mul+add is available with the latency of the
      multiply.  */
   if (rtx_insn *mul = arcv_fused_mult_add_producer (dep_type, dep_insn))
     return insn_latency (mul, insn);
+=======
+  /* The low part of a bonded mulh/mul pair is available one cycle
+     earlier.  */
+  if (arcv_depends_on_lowpart_bonded_mul_p (insn, dep_type, dep_insn))
+    return cost - 1;
+>>>>>>> d3be88ddf2f (riscv: rpx100: emit mulh(s/u) mul pairs in that order)
 
   if (dep_type == REG_DEP_ANTI && !SCHED_GROUP_P (insn))
     return cost + 1;

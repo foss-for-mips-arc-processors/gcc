@@ -958,6 +958,7 @@ static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
   9,					       /* branch_cost */
   2,					       /* memory_cost */
   8,					       /* fmv_cost */
+<<<<<<< HEAD
   riscv_tune::features ({feature::use_divmod_expansion,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
@@ -965,6 +966,24 @@ static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
 		     fusion::li_store, fusion::lui_st, fusion::lui_ld_rev,
 		     fusion::adjacent_load, fusion::adjacent_store,
 		     fusion::ls_update}),
+=======
+  false,				       /* slow_unaligned_access */
+  false,				       /* vector_unaligned_access */
+  true,					       /* use_divmod_expansion */
+  false,				       /* overlap_op_by_pieces */
+  true,					       /* use_zero_stride_load */
+  false,				       /* speculative_sched_vsetvl */
+  (RISCV_FUSE_MULT_ADD | RISCV_FUSE_LI_BRANCH
+   | RISCV_FUSE_ADJACENT_LOAD | RISCV_FUSE_ADJACENT_STORE
+   | RISCV_FUSE_LS_UPDATE | RISCV_FUSE_LUI_ST
+   | RISCV_FUSE_LI_STORE | RISCV_FUSE_BFEXT_SRLI
+   | RISCV_FUSE_LUI_LD_REV | RISCV_FUSE_MULH_MUL), /* fusible_ops */
+  NULL,					       /* vector cost */
+  NULL,					       /* function_align */
+  NULL,					       /* jump_align */
+  NULL,					       /* loop_align */
+  true,					       /* prefer-agnostic.  */
+>>>>>>> d3be88ddf2f (riscv: rpx100: emit mulh(s/u) mul pairs in that order)
 };
 
 static bool riscv_avoid_shrink_wrapping_separate ();
