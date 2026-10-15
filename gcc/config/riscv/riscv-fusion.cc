@@ -1970,6 +1970,107 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
   return false;
 }
 
+/* Check if RTX matches multiply-high pattern, where X is the word mode:
+   (set (DEST)
+    (truncate:X (lshiftrt:2X (mult:2X (OP0)
+				      (OP1))
+			     (const_int BITS_PER_WORD)))
+   If the pattern matches, the operands are returned.  */
+
+static bool
+riscv_set_is_multiply_high_pattern_p (rtx set_rtx, rtx *op0, rtx *op1,
+				      rtx *dest)
+{
+  rtx truncate = SET_SRC (set_rtx);
+
+  if (GET_CODE (truncate) != TRUNCATE || GET_MODE (truncate) != word_mode)
+    return false;
+
+  rtx lshiftrt = XEXP (truncate, 0);
+  if (GET_CODE (lshiftrt) != LSHIFTRT)
+    return false;
+
+  machine_mode wide_mode = GET_MODE_2XWIDER_MODE (word_mode).require ();
+  if (GET_MODE (lshiftrt) != wide_mode)
+    return false;
+
+  rtx shift_amount = XEXP (lshiftrt, 1);
+  rtx mult = XEXP (lshiftrt, 0);
+
+  if (!CONST_INT_P (shift_amount) || INTVAL (shift_amount) != BITS_PER_WORD)
+    return false;
+
+  if (GET_CODE (mult) != MULT || GET_MODE (mult) != wide_mode)
+    return false;
+
+  rtx operand0 = XEXP (mult, 0);
+  rtx operand1 = XEXP (mult, 1);
+
+  /* Swap operands for usmul pattern.  */
+  if (GET_CODE (operand0) == ZERO_EXTEND
+      && GET_CODE (operand1) == SIGN_EXTEND)
+    std::swap (operand0, operand1);
+
+  if (GET_CODE (operand0) == ZERO_EXTEND || GET_CODE (operand0) == SIGN_EXTEND)
+    operand0 = XEXP (operand0, 0);
+  if (GET_CODE (operand1) == ZERO_EXTEND || GET_CODE (operand1) == SIGN_EXTEND)
+    operand1 = XEXP (operand1, 0);
+
+  rtx dest_reg = SET_DEST (set_rtx);
+  if (riscv_regno (dest_reg) == INVALID_REGNUM)
+    return false;
+
+  *op0 = operand0;
+  *op1 = operand1;
+  *dest = dest_reg;
+  return true;
+}
+
+/* Check for RISCV_FUSE_BONDED_MUL fusion.
+   prev (mulh/mulhu/mulhsu) and curr (mul) of the same inputs, with the
+   high-part destination distinct from both inputs.  */
+
+static bool
+riscv_fuse_bonded_mul (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set, curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set)
+      || GET_CODE (SET_SRC (curr_set)) != MULT
+      || GET_MODE (SET_SRC (curr_set)) != word_mode)
+    return false;
+
+  /* Bond mul hi part and mul low part pair:
+     prev: (set rd_hi (mulh(u/s) rs1 rs2))
+     curr: (set rd_lo (mul rs1 rs2))
+     where rd_hi != rs1 && rd_hi != rs2.  */
+  rtx prev_op0, prev_op1, prev_dest;
+  if (!riscv_set_is_multiply_high_pattern_p (prev_set, &prev_op0, &prev_op1,
+					     &prev_dest))
+    return false;
+
+  rtx curr_src = SET_SRC (curr_set);
+  rtx curr_op0 = XEXP (curr_src, 0);
+  rtx curr_op1 = XEXP (curr_src, 1);
+  return (riscv_fuse_same_reg_p (prev_op0, curr_op0)
+	  && riscv_fuse_same_reg_p (prev_op1, curr_op1)
+	  && !riscv_fuse_same_reg_p (prev_dest, prev_op0)
+	  && !riscv_fuse_same_reg_p (prev_dest, prev_op1));
+}
+
+/* Return true if PRODUCER is the low part of a bonded mul fusion.  */
+
+bool
+riscv_bonded_mul_lowpart_p (rtx_insn *producer)
+{
+  /* If the pair is in a sched group, it should stay together.  */
+  if (!SCHED_GROUP_P (producer))
+    return false;
+
+  rtx_insn *prev_insn = prev_nonnote_nondebug_insn_bb (producer);
+
+  return (prev_insn && riscv_fuse_bonded_mul (prev_insn, producer));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2047,6 +2148,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_andi_add, "RISCV_FUSE_ANDI_ADD" },
   { RISCV_FUSE_LOGIC_LOGIC,
     riscv_fuse_logic_logic, "RISCV_FUSE_LOGIC_LOGIC" },
+  { RISCV_FUSE_BONDED_MUL,
+    riscv_fuse_bonded_mul, "RISCV_FUSE_BONDED_MUL" },
 };
 
 /* Return the name of fusion operation OP.  */

@@ -919,12 +919,14 @@ enum riscv_fusion_pairs
   RISCV_FUSE_LDST_PAIR_DEC = HOST_WIDE_INT_1U << 24,
   RISCV_FUSE_FLDFST_PAIR_INC = HOST_WIDE_INT_1U << 25,
   RISCV_FUSE_FLDFST_PAIR_DEC = HOST_WIDE_INT_1U << 26,
+  RISCV_FUSE_BONDED_MUL = HOST_WIDE_INT_1U << 27,
 };
 
 extern bool riscv_macro_fusion_p (void);
 extern bool riscv_macro_fusion_pair_p (rtx_insn *, rtx_insn *);
 extern enum riscv_fusion_pairs riscv_get_fusion_pair_type (rtx_insn *,
 						    rtx_insn *);
+extern bool riscv_bonded_mul_lowpart_p (rtx_insn *);
 extern void riscv_sched_fusion_priority (rtx_insn *, int, int *, int *);
 extern unsigned HOST_WIDE_INT riscv_get_fusible_ops (void);
 
