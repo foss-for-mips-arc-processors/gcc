@@ -5426,9 +5426,7 @@ riscv_output_move (rtx dest, rtx src)
 	  case 4:
 	    return "flw\t%0,%1";
 	  case 8:
-      if (!TARGET_64BIT && TARGET_DOUBLE_FLOAT
-    && TARGET_ZFA && !riscv_rv32_dword_ld)
-      gcc_assert (0);
+	    gcc_checking_assert (!RISCV_AVOID_FPR_DWORD_LOAD);
 	    return "fld\t%0,%1";
 	  }
 
@@ -9301,19 +9299,6 @@ riscv_save_reg (rtx reg, rtx mem)
   riscv_set_frame_expr (riscv_frame_set (mem, reg));
 }
 
-/* True if restoring REG from MEM in the epilogue must avoid a 64-bit FLD.  */
-static bool
-riscv_epilogue_split_dword_fpr_load_p (rtx reg, rtx mem)
-{
-  return (!TARGET_64BIT
-   && TARGET_DOUBLE_FLOAT
-   && TARGET_ZFA
-   && !riscv_rv32_dword_ld
-   && FP_REG_RTX_P (reg)
-   && GET_MODE (reg) == DFmode
-   && MEM_P (mem));
-}
-
 /* Restore register REG from MEM.  */
 
 static void
@@ -9321,15 +9306,21 @@ riscv_restore_reg (rtx reg, rtx mem)
 {
   rtx insn;
 
-  if (riscv_epilogue_split_dword_fpr_load_p (reg, mem))
+  if (RISCV_AVOID_FPR_DWORD_LOAD
+      && FP_REG_RTX_P (reg)
+      && GET_MODE (reg) == DFmode)
     {
-      rtx t_lo = RISCV_PROLOGUE_TEMP (SImode);
-      rtx t_hi = RISCV_PROLOGUE_TEMP2 (SImode);
-
-      riscv_emit_move (t_lo, riscv_subword (mem, false));
-      riscv_emit_move (t_hi, riscv_subword (mem, true));
-      /* Only this last insn carries the CFI notes below.  */
-      insn = emit_insn (gen_movdfsisi3_rv32 (reg, t_hi, t_lo));
+      if (cfun->machine->interrupt_handler_p
+	  || need_shadow_stack_push_pop_p ())
+	insn = emit_insn (gen_riscv_fld_rv32 (reg, mem));
+      else
+	{
+	  rtx lo = RISCV_PROLOGUE_TEMP (SImode);
+	  rtx hi = RISCV_PROLOGUE_TEMP2 (SImode);
+	  riscv_emit_move (lo, riscv_subword (mem, false));
+	  riscv_emit_move (hi, riscv_subword (mem, true));
+	  insn = emit_insn (gen_movdfsisi3_rv32 (reg, hi, lo));
+	}
     }
   else
     insn = riscv_emit_move (reg, mem);
@@ -10998,7 +10989,7 @@ riscv_get_separate_components (void)
 	/* We can only wrap registers that have small operand offsets.
 	   For large offsets a pseudo register might be needed which
 	   cannot be created during the shrink wrapping pass.  */
-	if (SMALL_OPERAND (offset))
+	if (SMALL_OPERAND (offset) && !RISCV_AVOID_FPR_DWORD_LOAD)
 	  bitmap_set_bit (components, regno);
 
 	offset -= GET_MODE_SIZE (mode).to_constant ();
@@ -11258,6 +11249,20 @@ riscv_secondary_memory_needed (machine_mode mode, reg_class_t class1,
 	  && (class1_is_fpr != class2_is_fpr)
 	  && !TARGET_XTHEADFMV
 	  && !TARGET_ZFA);
+}
+
+static reg_class_t
+riscv_secondary_reload (bool in_p, rtx x, reg_class_t rclass,
+			machine_mode mode, secondary_reload_info *sri)
+{
+  if (in_p
+      && RISCV_AVOID_FPR_DWORD_LOAD
+      && MEM_P (x)
+      && reg_class_subset_p (rclass, FP_REGS)
+      && known_eq (GET_MODE_SIZE (mode), 8))
+    return GR_REGS;
+
+  return default_secondary_reload (in_p, x, rclass, mode, sri);
 }
 
 /* Implement TARGET_REGISTER_MOVE_COST.  */
@@ -17682,6 +17687,9 @@ riscv_prefetch_cookie (rtx hint, rtx locality)
 
 #undef TARGET_SECONDARY_MEMORY_NEEDED
 #define TARGET_SECONDARY_MEMORY_NEEDED riscv_secondary_memory_needed
+
+#undef TARGET_SECONDARY_RELOAD
+#define TARGET_SECONDARY_RELOAD riscv_secondary_reload
 
 #undef TARGET_CAN_CHANGE_MODE_CLASS
 #define TARGET_CAN_CHANGE_MODE_CLASS riscv_can_change_mode_class

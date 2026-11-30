@@ -71,6 +71,7 @@
   UNSPEC_FMINM
   UNSPEC_FMAXM
   UNSPEC_FCLASS
+  UNSPEC_FLD
 
   ;; Stack tie
   UNSPEC_TIE
@@ -627,6 +628,11 @@
     (const_string "no")
 
     (eq_attr "spec_restriction_disabled" "yes")
+    (const_string "no")
+
+    (and (eq_attr "move_type" "fpload")
+	 (eq_attr "mode" "DI,DF")
+	 (match_test "RISCV_AVOID_FPR_DWORD_LOAD"))
     (const_string "no")
   ]
   (const_string "yes")))
@@ -2835,26 +2841,6 @@
     DONE;
 })
 
-(define_insn_and_split "*rv32_fld_split"
-  [(set (match_operand:DF 0 "register_operand" "=f")
-	(match_operand:DF 1 "memory_operand"   "m"))
-		(clobber (match_scratch:SI 2 "=&r"))
-		(clobber (match_scratch:SI 3 "=&r"))]
-  "!TARGET_64BIT && TARGET_DOUBLE_FLOAT
-   && TARGET_ZFA && !riscv_rv32_dword_ld"
-  "#"
-  "&& reload_completed"
-  [(const_int 0)]
-{
-  rtx lo = riscv_subword (operands[1], false);
-  rtx hi = riscv_subword (operands[1], true);
-  emit_move_insn (operands[2], lo);
-  emit_move_insn (operands[3], hi);
-  emit_insn (gen_movdfsisi3_rv32 (operands[0], operands[3], operands[2]));
-  DONE;
-}
-[(set_attr "type" "fpload")])
-
 ;; In RV32, we lack fmv.x.d and fmv.d.x.  Go through memory instead.
 ;; (However, we can still use fcvt.d.w to zero a floating-point register.)
 (define_insn "*movdf_hardfloat_rv32"
@@ -2866,6 +2852,14 @@
   { return riscv_output_move (operands[0], operands[1]); }
   [(set_attr "move_type" "fmove,fmove,mtc,fpload,fpstore,store,mtc,mfc,move,load,store")
    (set_attr "type" "fmove,fmove,mtc,fpload,fpstore,store,mtc,mfc,move,load,store")
+   (set_attr "mode" "DF")])
+
+(define_insn "riscv_fld_rv32"
+  [(set (match_operand:DF 0 "register_operand" "=f")
+	(unspec:DF [(match_operand:DF 1 "memory_operand" "m")] UNSPEC_FLD))]
+  "!TARGET_64BIT && TARGET_DOUBLE_FLOAT"
+  "fld\t%0,%1"
+  [(set_attr "type" "fpload")
    (set_attr "mode" "DF")])
 
 (define_insn "*movdf_hardfloat_rv64"

@@ -70,7 +70,8 @@
 	(mem:ANYLSF (match_operand 1 "absolute_symbolic_operand" "")))
    (clobber (match_scratch:P 2 "=r"))]
   "TARGET_HARD_FLOAT && USE_LOAD_ADDRESS_MACRO (operands[1])
-   && (TARGET_DOUBLE_FLOAT && !TARGET_64BIT)"
+   && (TARGET_DOUBLE_FLOAT && !TARGET_64BIT)
+   && !(<ANYLSF:MODE>mode == DFmode && RISCV_AVOID_FPR_DWORD_LOAD)"
   "<ANYLSF:load>\t%0,%1,%2"
   [(set_attr "type" "fpload")
    (set (attr "length") (const_int 8))])
