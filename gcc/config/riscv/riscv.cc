@@ -5426,6 +5426,9 @@ riscv_output_move (rtx dest, rtx src)
 	  case 4:
 	    return "flw\t%0,%1";
 	  case 8:
+      if (!TARGET_64BIT && TARGET_DOUBLE_FLOAT
+    && TARGET_ZFA && !riscv_rv32_dword_ld)
+      gcc_assert (0);
 	    return "fld\t%0,%1";
 	  }
 
@@ -9298,12 +9301,39 @@ riscv_save_reg (rtx reg, rtx mem)
   riscv_set_frame_expr (riscv_frame_set (mem, reg));
 }
 
+/* True if restoring REG from MEM in the epilogue must avoid a 64-bit FLD.  */
+static bool
+riscv_epilogue_split_dword_fpr_load_p (rtx reg, rtx mem)
+{
+  return (!TARGET_64BIT
+   && TARGET_DOUBLE_FLOAT
+   && TARGET_ZFA
+   && !riscv_rv32_dword_ld
+   && FP_REG_RTX_P (reg)
+   && GET_MODE (reg) == DFmode
+   && MEM_P (mem));
+}
+
 /* Restore register REG from MEM.  */
 
 static void
 riscv_restore_reg (rtx reg, rtx mem)
 {
-  rtx insn = riscv_emit_move (reg, mem);
+  rtx insn;
+
+  if (riscv_epilogue_split_dword_fpr_load_p (reg, mem))
+    {
+      rtx t_lo = RISCV_PROLOGUE_TEMP (SImode);
+      rtx t_hi = RISCV_PROLOGUE_TEMP2 (SImode);
+
+      riscv_emit_move (t_lo, riscv_subword (mem, false));
+      riscv_emit_move (t_hi, riscv_subword (mem, true));
+      /* Only this last insn carries the CFI notes below.  */
+      insn = emit_insn (gen_movdfsisi3_rv32 (reg, t_hi, t_lo));
+    }
+  else
+    insn = riscv_emit_move (reg, mem);
+
   rtx dwarf = NULL_RTX;
   dwarf = alloc_reg_note (REG_CFA_RESTORE, reg, dwarf);
 
