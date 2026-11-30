@@ -2835,6 +2835,25 @@
     DONE;
 })
 
+(define_insn_and_split "*rv32_fld_split"
+  [(set (match_operand:DF 0 "register_operand" "=f")
+	(match_operand:DF 1 "memory_operand"   "m"))
+		(clobber (match_scratch:SI 2 "=&r"))
+		(clobber (match_scratch:SI 3 "=&r"))]
+  "!TARGET_64BIT && TARGET_DOUBLE_FLOAT
+   && TARGET_ZFA && !riscv_rv32_dword_ld"
+  "#"
+  "&& reload_completed"
+  [(const_int 0)]
+{
+  rtx lo = riscv_subword (operands[1], false);
+  rtx hi = riscv_subword (operands[1], true);
+  emit_move_insn (operands[2], lo);
+  emit_move_insn (operands[3], hi);
+  emit_insn (gen_movdfsisi3_rv32 (operands[0], operands[3], operands[2]));
+  DONE;
+}
+[(set_attr "type" "fpload")])
 
 ;; In RV32, we lack fmv.x.d and fmv.d.x.  Go through memory instead.
 ;; (However, we can still use fcvt.d.w to zero a floating-point register.)
