@@ -458,6 +458,10 @@ ARCH_UNSET_CLEANUP_SPECS \
 #define STATIC_CHAIN_REGNUM \
   ((is_zicfilp_p ()) ? (GP_TEMP_FIRST + 23) : (GP_TEMP_FIRST + 2))
 
+#define RISCV_AVOID_FPR_DWORD_LOAD					\
+  (!TARGET_64BIT && TARGET_DOUBLE_FLOAT && TARGET_ZFA			\
+   && !riscv_rv32_dword_ld)
+
 /* Registers used as temporaries in prologue/epilogue code.
 
    The prologue temporaries mustn't conflict with any incoming arguments,
