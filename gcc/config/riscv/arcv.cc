@@ -66,6 +66,9 @@ struct arcv_sched_state {
 static struct arcv_sched_state sched_state;
 
 /* Try to reorder ready queue to promote ARCV fusion opportunities.
+   When several ready instructions can fuse with the last scheduled
+   instruction, keep the fusion that wins the most cycles.  Equal
+   counts keep the higher-priority ready instruction.
    Returns the number of instructions that can be issued this cycle.  */
 
 int
@@ -84,26 +87,34 @@ arcv_sched_reorder2 (rtx_insn **ready, int *n_readyp)
       && (get_attr_type (riscv_last_scheduled_insn) == TYPE_LOAD
 	  || get_attr_type (riscv_last_scheduled_insn) == TYPE_STORE))
     {
+      int best_cycles = 0;
+      int best_i = 0;
       for (int i = 1; i <= *n_readyp; i++)
-       {
-	 rtx_insn *next_insn
-	   = next_nonnote_nondebug_insn_bb (ready[*n_readyp - i]);
-	 /* Try to fuse the last_scheduled_insn with.  */
-	 /* Fuse only with nondebug insn.  */
-	 if (NONDEBUG_INSN_P (ready[*n_readyp - i])
-	     /* Which have not been already fused.  */
-	     && !SCHED_GROUP_P (ready[*n_readyp - i])
-	     && (!next_insn || !NONDEBUG_INSN_P (next_insn)
-		 || !SCHED_GROUP_P (next_insn))
-	     && riscv_macro_fusion_pair_p (riscv_last_scheduled_insn,
-					   ready[*n_readyp - i]))
-	   {
-	     std::swap (ready[*n_readyp - 1], ready[*n_readyp - i]);
-	     SCHED_GROUP_P (ready[*n_readyp - 1]) = 1;
-	     sched_state.pipeB_scheduled_p = 1;
-	     return riscv_cached_can_issue_more;
-	  }
-       }
+	{
+	  rtx_insn *insn = ready[*n_readyp - i];
+	  rtx_insn *next_insn = next_nonnote_nondebug_insn_bb (insn);
+	  /* Fuse only with a nondebug insn that is not already fused.  */
+	  if (!NONDEBUG_INSN_P (insn)
+	      || SCHED_GROUP_P (insn)
+	      || (next_insn && NONDEBUG_INSN_P (next_insn)
+		  && SCHED_GROUP_P (next_insn)))
+	    continue;
+
+	  int cycles = riscv_macro_fusion_pair_p (riscv_last_scheduled_insn,
+						  insn);
+	  if (cycles > best_cycles)
+	    {
+	      best_cycles = cycles;
+	      best_i = i;
+	    }
+	}
+      if (best_i)
+	{
+	  std::swap (ready[*n_readyp - 1], ready[*n_readyp - best_i]);
+	  SCHED_GROUP_P (ready[*n_readyp - 1]) = 1;
+	  sched_state.pipeB_scheduled_p = 1;
+	  return riscv_cached_can_issue_more;
+	}
       sched_state.pipeB_scheduled_p = 1;
     }
 
@@ -114,36 +125,50 @@ arcv_sched_reorder2 (rtx_insn **ready, int *n_readyp)
       && (get_attr_type (riscv_last_scheduled_insn) != TYPE_LOAD
 	  && get_attr_type (riscv_last_scheduled_insn) != TYPE_STORE))
     {
+      int best_cycles = 0;
+      int best_i = 0;
       for (int i = 1; i <= *n_readyp; i++)
-       {
-	 rtx_insn* next_insn
-	   = next_nonnote_nondebug_insn_bb (ready[*n_readyp - i]);
-	 if (NONDEBUG_INSN_P (ready[*n_readyp - i])
-	     && !SCHED_GROUP_P (ready[*n_readyp - i])
-	     && active_insn_p (ready[*n_readyp - i])
-	     && (!next_insn || !NONDEBUG_INSN_P (next_insn)
-		 || !SCHED_GROUP_P (next_insn))
-	     && riscv_macro_fusion_pair_p (riscv_last_scheduled_insn,
-					   ready[*n_readyp - i]))
-	   {
-	     if (get_attr_type (ready[*n_readyp - i]) == TYPE_LOAD
-		 || get_attr_type (ready[*n_readyp - i]) == TYPE_STORE)
-	     {
-	       if (sched_state.pipeB_scheduled_p)
-		 continue;
-	       else
-		 sched_state.pipeB_scheduled_p = 1;
-	     }
-	     else if (!sched_state.alu_pipe_scheduled_p)
-	       sched_state.alu_pipe_scheduled_p = 1;
-	     else
-	       sched_state.pipeB_scheduled_p = 1;
+	{
+	  rtx_insn *insn = ready[*n_readyp - i];
+	  rtx_insn *next_insn = next_nonnote_nondebug_insn_bb (insn);
+	  /* sched1 still sees USE and CLOBBER.  They are active then, but
+	     they have no insn type.  */
+	  if (!NONDEBUG_INSN_P (insn)
+	      || SCHED_GROUP_P (insn)
+	      || !active_insn_p (insn)
+	      || recog_memoized (insn) < 0
+	      || (next_insn && NONDEBUG_INSN_P (next_insn)
+		  && SCHED_GROUP_P (next_insn)))
+	    continue;
 
-	     std::swap (ready[*n_readyp - 1], ready[*n_readyp - i]);
-	     SCHED_GROUP_P (ready[*n_readyp - 1]) = 1;
-	     return riscv_cached_can_issue_more;
-	   }
-       }
+	  /* A memory operation needs pipe B, which may already be full.  */
+	  if ((get_attr_type (insn) == TYPE_LOAD
+	       || get_attr_type (insn) == TYPE_STORE)
+	      && sched_state.pipeB_scheduled_p)
+	    continue;
+
+	  int cycles = riscv_macro_fusion_pair_p (riscv_last_scheduled_insn,
+						  insn);
+	  if (cycles > best_cycles)
+	    {
+	      best_cycles = cycles;
+	      best_i = i;
+	    }
+	}
+      if (best_i)
+	{
+	  std::swap (ready[*n_readyp - 1], ready[*n_readyp - best_i]);
+	  rtx_insn *chosen = ready[*n_readyp - 1];
+	  if (get_attr_type (chosen) == TYPE_LOAD
+	      || get_attr_type (chosen) == TYPE_STORE
+	      || sched_state.alu_pipe_scheduled_p)
+	    sched_state.pipeB_scheduled_p = 1;
+	  else
+	    sched_state.alu_pipe_scheduled_p = 1;
+
+	  SCHED_GROUP_P (chosen) = 1;
+	  return riscv_cached_can_issue_more;
+	}
       sched_state.alu_pipe_scheduled_p = 1;
     }
   /* When pipe B is scheduled, we can have no more memops this cycle.  */

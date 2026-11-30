@@ -2497,22 +2497,27 @@ riscv_get_fusion_pair_type (rtx_insn *prev, rtx_insn *curr)
   return RISCV_FUSE_NOTHING;
 }
 
-/* Implement TARGET_SCHED_MACRO_FUSION_PAIR_P.  Return true if PREV and CURR
-   should be kept together during scheduling.  */
+/* Return the number of cycles won by fusing PREV and CURR.
+   Return 0 when the instructions are not a fusion pair.  */
 
-bool
+int
 riscv_macro_fusion_pair_p (rtx_insn *prev, rtx_insn *curr)
 {
   /* Do not extend an existing fusion group.  */
   if (SCHED_GROUP_P (prev))
-    return false;
+    return 0;
 
   enum riscv_fusion_pairs op = riscv_get_fusion_pair_type (prev, curr);
   if (op == RISCV_FUSE_NOTHING)
-    return false;
+    return 0;
+
+  unsigned int cycles = riscv_fusion_cycles (op);
+  gcc_assert (cycles > 0);
 
   if (dump_file)
-    fprintf (dump_file, ";; macro fusion: insn %d + insn %d -> %s\n",
-	     INSN_UID (prev), INSN_UID (curr), riscv_fusion_type_name (op));
-  return true;
+    fprintf (dump_file,
+	     ";; macro fusion: insn %d + insn %d -> %s, %u cycles\n",
+	     INSN_UID (prev), INSN_UID (curr),
+	     riscv_fusion_type_name (op), cycles);
+  return cycles;
 }

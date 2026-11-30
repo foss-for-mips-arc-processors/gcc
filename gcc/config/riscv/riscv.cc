@@ -277,6 +277,17 @@ struct riscv_integer_op {
 
 /* Costs of various operations on the different architectures.  */
 
+/* One fusion a tune enables.  CYCLES is the number of cycles the fusion
+   wins and is the priority used when several fusions are ready together.
+   A list is terminated by RISCV_FUSE_NOTHING.  A fusion that wins no
+   cycles is not useful and must not appear in the list.  */
+
+struct riscv_fusion_priority
+{
+  enum riscv_fusion_pairs op;
+  unsigned int cycles;
+};
+
 struct riscv_tune_param
 {
   unsigned short fp_add[2];
@@ -294,7 +305,9 @@ struct riscv_tune_param
   bool overlap_op_by_pieces;
   bool use_zero_stride_load;
   bool speculative_sched_vsetvl;
-  unsigned HOST_WIDE_INT fusible_ops;
+  /* Enabled fusions and the cycles each one wins, terminated by
+     RISCV_FUSE_NOTHING.  NULL when the tune fuses nothing.  */
+  const struct riscv_fusion_priority *fusible_ops;
   const struct cpu_vector_cost *vec_costs;
   const char *function_align;
   const char *jump_align;
@@ -499,7 +512,7 @@ static const struct riscv_tune_param generic_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -524,7 +537,7 @@ static const struct riscv_tune_param rocket_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -549,12 +562,19 @@ static const struct riscv_tune_param sifive_7_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
   NULL,						/* loop_align */
   false,					/* prefer-agnostic.  */
+};
+
+/* Cycles won by each fusion these SiFive tunes enable.  */
+static const struct riscv_fusion_priority sifive_fusion_priorities[] = {
+  { RISCV_FUSE_LUI_ADDI, 1 },
+  { RISCV_FUSE_AUIPC_ADDI, 1 },
+  { RISCV_FUSE_NOTHING, 0 }
 };
 
 /* Costs to use when optimizing for Sifive p400 Series.  */
@@ -574,7 +594,7 @@ static const struct riscv_tune_param sifive_p400_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,  /* fusible_ops */
+  sifive_fusion_priorities,  /* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -599,7 +619,7 @@ static const struct riscv_tune_param sifive_p600_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,  /* fusible_ops */
+  sifive_fusion_priorities,  /* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -624,7 +644,7 @@ static const struct riscv_tune_param sifive_p550_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,	/* fusible_ops */
+  sifive_fusion_priorities,	/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -649,7 +669,7 @@ static const struct riscv_tune_param sifive_p870_tune_info = {
   true,						/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,	/* fusible_ops */
+  sifive_fusion_priorities,	/* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -674,12 +694,19 @@ static const struct riscv_tune_param thead_c906_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
   NULL,						/* loop_align */
   false,					/* prefer-agnostic.  */
+};
+
+/* Cycles won by each fusion XiangShan Nanhu enables.  */
+static const struct riscv_fusion_priority xiangshan_nanhu_fusion_priorities[] = {
+  { RISCV_FUSE_ZEXTW, 1 },
+  { RISCV_FUSE_ZEXTH, 1 },
+  { RISCV_FUSE_NOTHING, 0 }
 };
 
 /* Costs to use when optimizing for xiangshan nanhu.  */
@@ -699,7 +726,7 @@ static const struct riscv_tune_param xiangshan_nanhu_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_ZEXTW | RISCV_FUSE_ZEXTH,          /* fusible_ops */
+  xiangshan_nanhu_fusion_priorities,		/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -724,7 +751,7 @@ static const struct riscv_tune_param generic_ooo_tune_info = {
   true,						/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -803,7 +830,7 @@ static const struct riscv_tune_param xt_c9501_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   &xt_c9501_vector_cost,			/* vector cost */
   "32",						/* function_align */
   "8",						/* jump_align */
@@ -834,7 +861,7 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
   true,						/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -859,7 +886,7 @@ static const struct riscv_tune_param optimize_size_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
+  NULL,                           /* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -884,7 +911,7 @@ static const struct riscv_tune_param mips_p8700_tune_info = {
   false,        /* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   NULL,         /* vector cost */
   NULL,         /* function_align */
   NULL,         /* jump_align */
@@ -909,7 +936,7 @@ static const struct riscv_tune_param andes_25_tune_info = {
   false,					/* overlap_op_by_pieces */
   false,					/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -933,7 +960,7 @@ static const struct riscv_tune_param xt_c908_tune_info= {
   true,					/* overlap_op_by_pieces */
   false,					/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -957,7 +984,7 @@ static const struct riscv_tune_param spacemit_x60_tune_info= {
   false,					/* overlap_op_by_pieces */
   false,					/* use_zero_stride_load */
   true,						/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -982,7 +1009,7 @@ static const struct riscv_tune_param spacemit_x100_tune_info = {
   true,						/* overlap_op_by_pieces */
   false,					/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   &generic_vector_cost,				/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -1007,7 +1034,7 @@ static const struct riscv_tune_param andes_23_tune_info = {
   false,					/* overlap_op_by_pieces */
   false,					/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -1032,12 +1059,27 @@ static const struct riscv_tune_param andes_45_tune_info = {
   false,					/* overlap_op_by_pieces */
   false,					/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
   NULL,						/* loop_align */
   true,						/* prefer-agnostic.  */
+};
+
+/* Cycles won by each fusion enabled for RHX-100.  Reorder uses the
+   count as the priority when several fusions are ready in one cycle.  */
+static const struct riscv_fusion_priority arcv_rhx100_fusion_priorities[] = {
+  { RISCV_FUSE_MULT_ADD, 1 },
+  { RISCV_FUSE_LI_BRANCH, 1 },
+  { RISCV_FUSE_ADJACENT_LOAD, 1 },
+  { RISCV_FUSE_ADJACENT_STORE, 1 },
+  { RISCV_FUSE_LS_UPDATE, 1 },
+  { RISCV_FUSE_LUI_ST, 1 },
+  { RISCV_FUSE_LI_STORE, 1 },
+  { RISCV_FUSE_BFEXT_SRLI, 1 },
+  { RISCV_FUSE_LUI_LD_REV, 1 },
+  { RISCV_FUSE_NOTHING, 0 }
 };
 
 /* Costs to use when optimizing for Synopsys RHX-100.  */
@@ -1057,11 +1099,7 @@ static const struct riscv_tune_param arcv_rhx100_tune_info = {
   false,				       /* overlap_op_by_pieces */
   true,					       /* use_zero_stride_load */
   false,				       /* speculative_sched_vsetvl */
-  (RISCV_FUSE_MULT_ADD | RISCV_FUSE_LI_BRANCH
-   | RISCV_FUSE_ADJACENT_LOAD | RISCV_FUSE_ADJACENT_STORE
-   | RISCV_FUSE_LS_UPDATE | RISCV_FUSE_LUI_ST
-   | RISCV_FUSE_LI_STORE | RISCV_FUSE_BFEXT_SRLI
-   | RISCV_FUSE_LUI_LD_REV),		       /* fusible_ops */
+  arcv_rhx100_fusion_priorities,	       /* fusible_ops */
   NULL,					       /* vector cost */
   NULL,					       /* function_align */
   NULL,					       /* jump_align */
@@ -1087,7 +1125,7 @@ static const struct riscv_tune_param arcv_rmx100_tune_info = {
   false,					/* overlap_op_by_pieces */
   true,						/* use_zero_stride_load */
   false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
+  NULL,				/* fusible_ops */
   NULL,						/* vector cost */
   NULL,						/* function_align */
   NULL,						/* jump_align */
@@ -12088,12 +12126,71 @@ riscv_sched_reorder2 (FILE *file, int verbose, rtx_insn **ready,
   return riscv_cached_can_issue_more;
 }
 
+/* Implement TARGET_SCHED_MACRO_FUSION_PAIR_P.  Group the pair when fusing
+   it wins any cycles.  */
+
+static bool
+riscv_sched_macro_fusion_pair_p (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_macro_fusion_pair_p (prev, curr) != 0;
+}
+
+/* Cached view of the current tune's fusion list.  Cycle counts are
+   indexed by the fusion's bit number.  */
+
+static const struct riscv_tune_param *riscv_fusion_cache_tune;
+static unsigned HOST_WIDE_INT riscv_fusion_cache_mask;
+static unsigned int riscv_fusion_cache_cycles[64];
+
+/* Rebuild the fusion cache when the active tune changes.  */
+
+static void
+riscv_update_fusion_cache (void)
+{
+  if (riscv_fusion_cache_tune == tune_param)
+    return;
+
+  riscv_fusion_cache_tune = tune_param;
+  riscv_fusion_cache_mask = 0;
+  memset (riscv_fusion_cache_cycles, 0, sizeof riscv_fusion_cache_cycles);
+
+  if (!tune_param || !tune_param->fusible_ops)
+    return;
+
+  for (const struct riscv_fusion_priority *fusion = tune_param->fusible_ops;
+       fusion->op != RISCV_FUSE_NOTHING; ++fusion)
+    {
+      unsigned HOST_WIDE_INT op = (unsigned HOST_WIDE_INT) fusion->op;
+      int bit = exact_log2 (op);
+      gcc_assert (bit >= 0 && bit < 64);
+      /* A fusion that wins no cycles is not useful.  */
+      gcc_assert (fusion->cycles > 0);
+      gcc_assert ((riscv_fusion_cache_mask & op) == 0);
+      riscv_fusion_cache_mask |= op;
+      riscv_fusion_cache_cycles[bit] = fusion->cycles;
+    }
+}
+
 /* Return the set of fusible operations for the current tune.  */
 
 unsigned HOST_WIDE_INT
 riscv_get_fusible_ops (void)
 {
-  return tune_param->fusible_ops;
+  riscv_update_fusion_cache ();
+  return riscv_fusion_cache_mask;
+}
+
+/* Return the cycles won by fusion OP on the current tune, or 0 when OP
+   is not enabled.  OP is one fusion bit.  */
+
+unsigned int
+riscv_fusion_cycles (enum riscv_fusion_pairs op)
+{
+  riscv_update_fusion_cache ();
+  int bit = exact_log2 ((unsigned HOST_WIDE_INT) op);
+  if (bit < 0 || bit >= 64)
+    return 0;
+  return riscv_fusion_cache_cycles[bit];
 }
 
 /* Adjust the cost/latency of instructions for scheduling.
@@ -17165,7 +17262,7 @@ riscv_memtag_tag_bitsize ()
 #undef TARGET_SCHED_MACRO_FUSION_P
 #define TARGET_SCHED_MACRO_FUSION_P riscv_macro_fusion_p
 #undef TARGET_SCHED_MACRO_FUSION_PAIR_P
-#define TARGET_SCHED_MACRO_FUSION_PAIR_P riscv_macro_fusion_pair_p
+#define TARGET_SCHED_MACRO_FUSION_PAIR_P riscv_sched_macro_fusion_pair_p
 #undef TARGET_SCHED_FUSION_PRIORITY
 #define TARGET_SCHED_FUSION_PRIORITY riscv_sched_fusion_priority
 
