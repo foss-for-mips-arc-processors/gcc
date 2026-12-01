@@ -113,10 +113,10 @@
 ;; for this later.
 
 (define_insn "*local_pic_store_32d<ANYLSF:mode>"
-  [(set (match_operand:ANYLSF 0 "register_operand" "=f")
-	(mem:ANYLSF (match_operand 1 "absolute_symbolic_operand" "")))
+  [(set (mem:ANYLSF (match_operand 0 "absolute_symbolic_operand" ""))
+	(match_operand:ANYLSF 1 "register_operand" "f"))
    (clobber (match_scratch:P 2 "=r"))]
-  "TARGET_HARD_FLOAT && USE_LOAD_ADDRESS_MACRO (operands[1])
+  "TARGET_HARD_FLOAT && USE_LOAD_ADDRESS_MACRO (operands[0])
    && (TARGET_DOUBLE_FLOAT && !TARGET_64BIT)"
   "<ANYLSF:store>\t%1,%0,%2"
   [(set_attr "type" "fpstore")
