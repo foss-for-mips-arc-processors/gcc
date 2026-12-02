@@ -75,6 +75,22 @@ struct arcv_sched_state {
 
 static struct arcv_sched_state sched_state;
 
+/* EXPERIMENT: ARCV_EXP env var selects behaviour.  */
+static int
+arcv_exp (void)
+{
+  static int mode = -1;
+  if (mode < 0)
+    {
+      const char *v = getenv ("ARCV_EXP");
+      mode = v ? atoi (v) : 0;
+    }
+  return mode;
+}
+
+/* EXPERIMENT: true while arcv_sched_reorder2 is querying fusion.  */
+static bool arcv_in_reorder2;
+
 /* Return TRUE if the target microarchitecture supports macro-op
    fusion for two memory operations of mode MODE (the direction
    of transfer is determined by the IS_LOAD parameter).  */
@@ -410,7 +426,9 @@ arcv_ls_update (rtx_insn *prev, rtx_insn *curr)
 
 	rtx p_mem = SET_SRC (prev_set);
 
-	if (GET_CODE (p_mem) == SIGN_EXTEND || GET_CODE (p_mem) == ZERO_EXTEND)
+	if (arcv_exp () != 1
+	    && (GET_CODE (p_mem) == SIGN_EXTEND
+		|| GET_CODE (p_mem) == ZERO_EXTEND))
 	  p_mem = XEXP (p_mem, 0);
 
 	if (!p_mem || !MEM_P (p_mem))
@@ -451,7 +469,7 @@ arcv_ls_update (rtx_insn *prev, rtx_insn *curr)
 	  return true;
 
 	rtx data = SET_SRC (prev_set);
-	if (SUBREG_P (data))
+	if (arcv_exp () != 1 && SUBREG_P (data))
 	  data = SUBREG_REG (data);
 	if (!REG_P (data))
 	  return false;
@@ -728,13 +746,16 @@ arcv_macro_fusion_pair_p (rtx_insn *prev, rtx_insn *curr)
 
   /* Fuse a pre- or post-update memory operation:
      Examples: load+add, add+load, store+add, add+store.  */
-  if (arcv_ls_update (prev, curr))
+  if ((arcv_exp () != 4 || arcv_in_reorder2)
+      && arcv_ls_update (prev, curr))
     {
       if (dump_file)
 	fprintf (dump_file, "ARCV_FUSE_LS_UPDATE (prev, curr)\n");
       return true;
     }
-  if (arcv_ls_update (curr, prev))
+  if ((arcv_exp () == 0 || arcv_exp () == 1
+       || ((arcv_exp () == 2 || arcv_exp () == 4) && arcv_in_reorder2))
+      && arcv_ls_update (curr, prev))
     {
       if (dump_file)
 	fprintf (dump_file, "ARCV_FUSE_LS_UPDATE (curr, prev)\n");
@@ -836,8 +857,19 @@ arcv_sched_init (void)
 /* Try to reorder ready queue to promote ARCV fusion opportunities.
    Returns the number of instructions that can be issued this cycle.  */
 
+static int arcv_sched_reorder2_1 (rtx_insn **ready, int *n_readyp);
+
 int
 arcv_sched_reorder2 (rtx_insn **ready, int *n_readyp)
+{
+  arcv_in_reorder2 = true;
+  int ret = arcv_sched_reorder2_1 (ready, n_readyp);
+  arcv_in_reorder2 = false;
+  return ret;
+}
+
+static int
+arcv_sched_reorder2_1 (rtx_insn **ready, int *n_readyp)
 {
   if (sched_fusion)
     return sched_state.cached_can_issue_more;
