@@ -6699,6 +6699,48 @@ arc_legitimate_address_p (machine_mode mode, rtx x, bool strict,
   return false;
 }
 
+/* Used by the 'm' constraint.  Return true if ADDR is an address that a
+   plain asm template can print and that both load and store instructions
+   can encode, i.e. [Rb], [Rb,s9] with an unscaled offset, or [limm].
+   Anything that needs the %U operand modifier (address writeback, scaled
+   offsets and small data references) or that only loads can encode
+   (register index) is rejected and left to the unrestricted 'e'
+   constraint.  */
+
+bool
+arc_legitimate_asm_address_p (machine_mode mode, rtx addr)
+{
+  switch (GET_CODE (addr))
+    {
+    case REG:
+      return RTX_OK_FOR_BASE_P (addr, true);
+
+    case PLUS:
+      {
+	rtx base = XEXP (addr, 0);
+	rtx offset = XEXP (addr, 1);
+	/* Multi-word accesses must also be able to reach the last word.  */
+	HOST_WIDE_INT extra = GET_MODE_SIZE (mode) > UNITS_PER_WORD
+			      ? GET_MODE_SIZE (mode) - UNITS_PER_WORD : 0;
+	return (RTX_OK_FOR_BASE_P (base, true)
+		&& CONST_INT_P (offset)
+		&& SMALL_INT_RANGE (INTVAL (offset), extra, 0)
+		&& arc_legitimate_address_p (mode, addr, true));
+      }
+
+    case CONST_INT:
+    case CONST:
+    case SYMBOL_REF:
+    case LABEL_REF:
+      if (legitimate_small_data_address_p (addr, mode))
+	return false;
+      return arc_legitimate_address_p (mode, addr, true);
+
+    default:
+      return false;
+    }
+}
+
 /* Return true iff ADDR (a legitimate address expression)
    has an effect that depends on the machine mode it is used for.  */
 
