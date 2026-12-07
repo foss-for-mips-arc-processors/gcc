@@ -2157,10 +2157,18 @@ Registers usable in ARCompact 16-bit instructions: @code{r0}-@code{r3},
 option is in effect.
 
 @item e
-Registers usable as base-regs of memory addresses in ARCompact 16-bit memory
-instructions: @code{r0}-@code{r3}, @code{r12}-@code{r15}, @code{sp}.
-This constraint can only match when the @option{-mq}
-option is in effect.
+A memory operand.  Unlike @code{m}, this accepts any address the machine
+supports, including the index-register, scaled-offset, small data and
+address-modifying forms.  An @code{asm} template using it needs the
+@code{%U@var{<opno>}} modifier, and stores cannot encode the
+index-register forms.
+
+@item m
+A memory operand whose address is one of @code{[Rb]}, @code{[Rb,s9]} with
+an unscaled offset, or @code{[limm]}, excluding small data references.
+Such an address can be printed by a plain @code{asm} template and used by
+both load and store instructions.
+
 @item D
 ARC FPX (dpfp) 64-bit registers. @code{D0}, @code{D1}.
 

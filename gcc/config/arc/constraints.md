@@ -292,9 +292,10 @@
 ; This defines 'm' as a restricted memory constraint that can be safely used in
 ; inline asm.
 (define_memory_constraint "m"
-  "A memory operand whose address is one of @code{[Rb]}, @code{[Rb,s9]},
-@code{[limm]}.  A scaled @code{s9} offset and a small data reference need the
-asm template to use the @code{%U} modifier."
+  "A memory operand whose address is one of @code{[Rb]}, @code{[Rb,s9]} with
+an unscaled offset, or @code{[limm]}, excluding small data references.  Such
+an address can be used by both loads and stores without the @code{%U}
+modifier."
   (and (match_code "mem")
        (match_test "arc_legitimate_asm_address_p (mode, XEXP (op, 0))")))
 
