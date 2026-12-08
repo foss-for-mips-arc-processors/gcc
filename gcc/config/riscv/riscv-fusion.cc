@@ -763,14 +763,19 @@ riscv_set_is_shift_type_p (rtx set, rtx_code code, bool *word_p,
   return false;
 }
 
-/* Match a left-shift/right-shift fusion pair.  ALLOW_WORD_P accepts the
-   equivalent RV64 word forms and requires both instructions to have the same
-   wordness.  ALLOW_ARITHMETIC_P accepts an arithmetic right shift.  */
+/* Match a left-shift/right-shift fusion pair.  RIGHT_CODE is the right
+   shift that CURR must perform: LSHIFTRT (srli) or ASHIFTRT (srai).
+   ALLOW_WORD_P accepts the equivalent RV64 word forms and requires both
+   instructions to have the same wordness; it is only supported for
+   LSHIFTRT.  */
 
 static bool
 riscv_fuse_shift_pair_p (rtx_insn *prev, rtx_insn *curr,
-			 bool allow_word_p, bool allow_arithmetic_p)
+			 bool allow_word_p, rtx_code right_code)
 {
+  gcc_checking_assert (right_code == LSHIFTRT
+		       || (right_code == ASHIFTRT && !allow_word_p));
+
   rtx prev_set, curr_set;
   if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set)
       || get_attr_type (prev) != TYPE_SHIFT
@@ -783,13 +788,14 @@ riscv_fuse_shift_pair_p (rtx_insn *prev, rtx_insn *curr,
     = (allow_word_p
 	? riscv_set_is_shift_type_p (prev_set, ASHIFT, &prev_word_p)
 	: riscv_set_is_slli_p (prev_set));
-  bool curr_match_p
-    = (allow_word_p
-	? riscv_set_is_shift_type_p (curr_set, LSHIFTRT, &curr_word_p)
-	: riscv_set_is_srli_p (curr_set));
-
-  if (!curr_match_p && allow_arithmetic_p)
+  bool curr_match_p;
+  if (right_code == ASHIFTRT)
     curr_match_p = riscv_set_is_srai_p (curr_set);
+  else if (allow_word_p)
+    curr_match_p = riscv_set_is_shift_type_p (curr_set, LSHIFTRT,
+					       &curr_word_p);
+  else
+    curr_match_p = riscv_set_is_srli_p (curr_set);
 
   if (!prev_match_p
       || !curr_match_p
@@ -1675,24 +1681,34 @@ riscv_fuse_fldfst_pair_dec (rtx_insn *prev, rtx_insn *curr)
   return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_FLDFST_PAIR_DEC);
 }
 
-/* Check for RISCV_FUSE_BFEXT fusion.
+/* Check for RISCV_FUSE_BFEXT_SRLI fusion (unsigned bitfield extract).
    prev (slli) == (set (reg rd1)
 		       (ashift (reg rs1) (const_int shamt1)))
-   curr (one of the following):
-     (srli) == (set (reg rd2)
-		    (lshiftrt (reg rd1)
-			      (const_int shamt2)))
-     (srai) == (set (reg rd2)
-		    (ashiftrt (reg rd1)
-			      (const_int shamt2)))
+   curr (srli) == (set (reg rd2)
+		       (lshiftrt (reg rd1) (const_int shamt2)))
 
    Constraints:
      rd1 == rd2.  */
 
 static bool
-riscv_fuse_bfext (rtx_insn *prev, rtx_insn *curr)
+riscv_fuse_bfext_srli (rtx_insn *prev, rtx_insn *curr)
 {
-  return riscv_fuse_shift_pair_p (prev, curr, false, true);
+  return riscv_fuse_shift_pair_p (prev, curr, false, LSHIFTRT);
+}
+
+/* Check for RISCV_FUSE_BFEXT_SRAI fusion (signed bitfield extract).
+   prev (slli) == (set (reg rd1)
+		       (ashift (reg rs1) (const_int shamt1)))
+   curr (srai) == (set (reg rd2)
+		       (ashiftrt (reg rd1) (const_int shamt2)))
+
+   Constraints:
+     rd1 == rd2.  */
+
+static bool
+riscv_fuse_bfext_srai (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_fuse_shift_pair_p (prev, curr, false, ASHIFTRT);
 }
 
 /* Check for RISCV_FUSE_SLLI_SRLI fusion.
@@ -1708,7 +1724,7 @@ riscv_fuse_bfext (rtx_insn *prev, rtx_insn *curr)
 static bool
 riscv_fuse_slli_srli (rtx_insn *prev, rtx_insn *curr)
 {
-  return riscv_fuse_shift_pair_p (prev, curr, true, false);
+  return riscv_fuse_shift_pair_p (prev, curr, true, LSHIFTRT);
 }
 
 /* Check for RISCV_FUSE_SRLI_ADD fusion.
@@ -2031,8 +2047,10 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_fldfst_pair_inc, "RISCV_FUSE_FLDFST_PAIR_INC" },
   { RISCV_FUSE_FLDFST_PAIR_DEC,
     riscv_fuse_fldfst_pair_dec, "RISCV_FUSE_FLDFST_PAIR_DEC" },
-  { RISCV_FUSE_BFEXT,
-    riscv_fuse_bfext, "RISCV_FUSE_BFEXT" },
+  { RISCV_FUSE_BFEXT_SRLI,
+    riscv_fuse_bfext_srli, "RISCV_FUSE_BFEXT_SRLI" },
+  { RISCV_FUSE_BFEXT_SRAI,
+    riscv_fuse_bfext_srai, "RISCV_FUSE_BFEXT_SRAI" },
   { RISCV_FUSE_SLLI_SRLI,
     riscv_fuse_slli_srli, "RISCV_FUSE_SLLI_SRLI" },
   { RISCV_FUSE_SRLI_ADD,
