@@ -2012,6 +2012,40 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
   return false;
 }
 
+/* Check for RISCV_FUSE_MULT_ADD fusion.
+   On RV32:
+   prev (mul) == (set (reg rD) (mult:SI (reg:SI rS1) (reg:SI rS2)))
+   curr (add) == (set (reg rD) (plus:SI (reg:SI rD) (reg:SI rS3)))
+
+   Matches mulw+addw for RV64, not mul+add:
+   prev (mul) == (set (reg:DI rD) (sign_extend:DI (mult:SI ...)))
+   curr (add) == (set (reg:DI rD) (sign_extend:DI (plus:SI ...)))  */
+
+static bool
+riscv_fuse_mult_add (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set, curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set))
+    return false;
+
+  rtx prev_src = SET_SRC (prev_set);
+  rtx curr_src = SET_SRC (curr_set);
+  rtx word_src;
+  if (riscv_set_extract_word_binary_p (prev_set, MULT, &word_src))
+    prev_src = word_src;
+  if (riscv_set_extract_word_binary_p (curr_set, PLUS, &word_src))
+    curr_src = word_src;
+
+  if (GET_CODE (prev_src) != MULT || GET_MODE (prev_src) != SImode
+      || GET_CODE (curr_src) != PLUS || GET_MODE (curr_src) != SImode)
+    return false;
+
+  if (!riscv_fuse_same_dest_p (prev_set, curr_set))
+    return false;
+
+  return riscv_fuse_same_reg_p (XEXP (curr_src, 0), SET_DEST (prev_set));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2091,6 +2125,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_andi_add, "RISCV_FUSE_ANDI_ADD" },
   { RISCV_FUSE_LOGIC_LOGIC,
     riscv_fuse_logic_logic, "RISCV_FUSE_LOGIC_LOGIC" },
+  { RISCV_FUSE_MULT_ADD,
+    riscv_fuse_mult_add, "RISCV_FUSE_MULT_ADD" },
 };
 
 /* Return the name of fusion operation OP.  */
