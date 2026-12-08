@@ -1970,60 +1970,36 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
   return false;
 }
 
-/* Check if RTX matches multiply-high pattern, where X is the word mode:
-   (set (DEST)
-    (truncate:X (lshiftrt:2X (mult:2X (OP0)
-				      (OP1))
-			     (const_int BITS_PER_WORD)))
-   If the pattern matches, the operands are returned.  */
+/* Check if insn matches multiply-high pattern.
+   In that case return the operands.  */
 
 static bool
-riscv_set_is_multiply_high_pattern_p (rtx set_rtx, rtx *op0, rtx *op1,
-				      rtx *dest)
+riscv_mulh_operands_p (rtx_insn *insn, rtx *op0, rtx *op1, rtx *dest)
 {
-  rtx truncate = SET_SRC (set_rtx);
+  bool swap_p;
 
-  if (GET_CODE (truncate) != TRUNCATE || GET_MODE (truncate) != word_mode)
-    return false;
+  switch (recog_memoized (insn))
+    {
+    case CODE_FOR_smuldi3_highpart:
+    case CODE_FOR_umuldi3_highpart:
+    case CODE_FOR_smulsi3_highpart:
+    case CODE_FOR_umulsi3_highpart:
+      swap_p = false;
+      break;
+    /* The mulhsu template emits its sources as %2,%1.  */
+    case CODE_FOR_usmuldi3_highpart:
+    case CODE_FOR_usmulsi3_highpart:
+      swap_p = true;
+      break;
+    default:
+      return false;
+    }
 
-  rtx lshiftrt = XEXP (truncate, 0);
-  if (GET_CODE (lshiftrt) != LSHIFTRT)
-    return false;
-
-  machine_mode wide_mode = GET_MODE_2XWIDER_MODE (word_mode).require ();
-  if (GET_MODE (lshiftrt) != wide_mode)
-    return false;
-
-  rtx shift_amount = XEXP (lshiftrt, 1);
-  rtx mult = XEXP (lshiftrt, 0);
-
-  if (!CONST_INT_P (shift_amount) || INTVAL (shift_amount) != BITS_PER_WORD)
-    return false;
-
-  if (GET_CODE (mult) != MULT || GET_MODE (mult) != wide_mode)
-    return false;
-
-  rtx operand0 = XEXP (mult, 0);
-  rtx operand1 = XEXP (mult, 1);
-
-  /* Swap operands for usmul pattern.  */
-  if (GET_CODE (operand0) == ZERO_EXTEND
-      && GET_CODE (operand1) == SIGN_EXTEND)
-    std::swap (operand0, operand1);
-
-  if (GET_CODE (operand0) == ZERO_EXTEND || GET_CODE (operand0) == SIGN_EXTEND)
-    operand0 = XEXP (operand0, 0);
-  if (GET_CODE (operand1) == ZERO_EXTEND || GET_CODE (operand1) == SIGN_EXTEND)
-    operand1 = XEXP (operand1, 0);
-
-  rtx dest_reg = SET_DEST (set_rtx);
-  if (riscv_regno (dest_reg) == INVALID_REGNUM)
-    return false;
-
-  *op0 = operand0;
-  *op1 = operand1;
-  *dest = dest_reg;
-  return true;
+  extract_insn_cached (insn);
+  *dest = recog_data.operand[0];
+  *op0 = recog_data.operand[swap_p ? 2 : 1];
+  *op1 = recog_data.operand[swap_p ? 1 : 2];
+  return riscv_regno (*dest) != INVALID_REGNUM;
 }
 
 /* Check for RISCV_FUSE_BONDED_MUL fusion.
@@ -2033,8 +2009,8 @@ riscv_set_is_multiply_high_pattern_p (rtx set_rtx, rtx *op0, rtx *op1,
 static bool
 riscv_fuse_bonded_mul (rtx_insn *prev, rtx_insn *curr)
 {
-  rtx prev_set, curr_set;
-  if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set)
+  rtx curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, NULL, &curr_set)
       || GET_CODE (SET_SRC (curr_set)) != MULT
       || GET_MODE (SET_SRC (curr_set)) != word_mode)
     return false;
@@ -2044,8 +2020,7 @@ riscv_fuse_bonded_mul (rtx_insn *prev, rtx_insn *curr)
      curr: (set rd_lo (mul rs1 rs2))
      where rd_hi != rs1 && rd_hi != rs2.  */
   rtx prev_op0, prev_op1, prev_dest;
-  if (!riscv_set_is_multiply_high_pattern_p (prev_set, &prev_op0, &prev_op1,
-					     &prev_dest))
+  if (!riscv_mulh_operands_p (prev, &prev_op0, &prev_op1, &prev_dest))
     return false;
 
   rtx curr_src = SET_SRC (curr_set);
