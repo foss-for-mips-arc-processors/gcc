@@ -1066,7 +1066,12 @@ static const struct riscv_fusion_mem_rule riscv_fusion_mem_rules[] =
     true, false, RISCV_FUSION_DEC, 1 },
   /* Allow 1-, 2-, 4- and 8-byte stores.  */
   { RISCV_FUSE_ALIGNED_STD, (1U << 1) | (1U << 2) | (1U << 4) | (1U << 8),
-    SCHED_FUSION_ST, false, true, RISCV_FUSION_ANY, 2 }
+    SCHED_FUSION_ST, false, true, RISCV_FUSION_ANY, 2 },
+  /* Allow 1- and 2-byte loads with either extension, in either order.  */
+  { RISCV_FUSE_SUBWORD_LD_PAIR, (1U << 1) | (1U << 2),
+    SCHED_FUSION_LD | SCHED_FUSION_LD_SIGN_EXTEND
+    | SCHED_FUSION_LD_ZERO_EXTEND,
+    false, false, RISCV_FUSION_ANY, 1 }
 };
 
 /* Return true if MEM has a form, mode and register file accepted by RULE.
@@ -2173,6 +2178,24 @@ riscv_fuse_lui_ld_reversible (rtx_insn *prev, rtx_insn *curr)
 	  || riscv_fuse_lui_ld_independent_p (curr, prev));
 }
 
+/* Check for RISCV_FUSE_SUBWORD_LD_PAIR fusion.
+   prev (lb/lbu/lh/lhu) == (set (reg rd1) (any_extend (mem (rs1, offset1))))
+   curr (lb/lbu/lh/lhu) == (set (reg rd2) (any_extend (mem (rs1, offset2))))
+
+   Constraints:
+     access size is 1 or 2 bytes, and the same for both loads
+     |offset2 - offset1| equals the access size
+     rd1 != rd2 and rd1 != rs1.
+
+   This complements RISCV_FUSE_LDST_PAIR_INC/DEC, which only cover
+   4- and 8-byte accesses.  */
+
+static bool
+riscv_fuse_subword_ld_pair (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_SUBWORD_LD_PAIR);
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2262,6 +2285,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_lui_st, "RISCV_FUSE_LUI_ST" },
   { RISCV_FUSE_LUI_LD_REV,
     riscv_fuse_lui_ld_reversible, "RISCV_FUSE_LUI_LD_REV" },
+  { RISCV_FUSE_SUBWORD_LD_PAIR,
+    riscv_fuse_subword_ld_pair, "RISCV_FUSE_SUBWORD_LD_PAIR" },
 };
 
 /* Return the name of fusion operation OP.  */
