@@ -2131,6 +2131,48 @@ riscv_fuse_lui_st (rtx_insn *prev, rtx_insn *curr)
 	  || riscv_lui_st_pair_p (curr, prev, curr_set));
 }
 
+/* Return true if LUI is a lui and LOAD an integer load that can form a
+   RISCV_FUSE_LUI_LD_REV pair:
+     lui  == (set (reg rd1) (const_int imm20))
+	     or (set (reg rd1) (high symbol))
+     load == (set (reg rd2) (mem ...))
+	     or (set (reg rd2) (any_extend (mem ...)))
+
+   Constraints:
+     rd1 != rd2
+     imm20 != 0 for the constant form.
+   Unlike RISCV_FUSE_LUI_LD, the load need not use rd1 as its address.  */
+
+static bool
+riscv_fuse_lui_ld_independent_p (rtx_insn *lui, rtx_insn *load)
+{
+  rtx lui_set;
+  if (!riscv_fuse_sets_p (lui, load, &lui_set, NULL))
+    return false;
+
+  struct riscv_fusion_mem_info mem;
+  if (!riscv_fuse_mem_p (load, &mem)
+      || mem.type == SCHED_FUSION_ST
+      || mem.fp_p
+      || riscv_fuse_same_reg_p (SET_DEST (lui_set), mem.reg))
+    return false;
+
+  rtx src = SET_SRC (lui_set);
+  return (GET_CODE (src) == HIGH
+	  || (CONST_INT_P (src)
+	      && LUI_NONZERO_OPERAND (INTVAL (src))));
+}
+
+/* Check for RISCV_FUSE_LUI_LD_REV fusion: an independent lui and load,
+   in either order.  */
+
+static bool
+riscv_fuse_lui_ld_reversible (rtx_insn *prev, rtx_insn *curr)
+{
+  return (riscv_fuse_lui_ld_independent_p (prev, curr)
+	  || riscv_fuse_lui_ld_independent_p (curr, prev));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2218,6 +2260,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_li_store, "RISCV_FUSE_LI_STORE" },
   { RISCV_FUSE_LUI_ST,
     riscv_fuse_lui_st, "RISCV_FUSE_LUI_ST" },
+  { RISCV_FUSE_LUI_LD_REV,
+    riscv_fuse_lui_ld_reversible, "RISCV_FUSE_LUI_LD_REV" },
 };
 
 /* Return the name of fusion operation OP.  */
