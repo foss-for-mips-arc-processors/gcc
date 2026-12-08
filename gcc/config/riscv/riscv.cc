@@ -4346,6 +4346,72 @@ riscv_extend_cost (rtx op, bool unsigned_p)
   return COSTS_N_INSNS (2);
 }
 
+<<<<<<< HEAD
+=======
+/* Return true if X can be implemented with a single pack or packh.
+   Both combine disjoint fields, so IOR, XOR and PLUS are equivalent.  */
+
+static bool
+riscv_pack_expr_p (rtx x, machine_mode mode)
+{
+  if (!TARGET_ZBKB || mode != word_mode || GET_MODE (x) != mode
+      || (GET_CODE (x) != IOR && GET_CODE (x) != XOR
+	  && GET_CODE (x) != PLUS))
+    return false;
+
+  rtx high = XEXP (x, 0);
+  rtx low = XEXP (x, 1);
+  if (GET_MODE (high) != mode || GET_CODE (low) != ZERO_EXTEND
+      || GET_MODE (low) != mode)
+    return false;
+
+  low = XEXP (low, 0);
+  machine_mode low_mode = GET_MODE (low);
+  if (!register_operand (low, low_mode))
+    return false;
+
+  int shift = BITS_PER_WORD / 2;
+  if (low_mode == QImode)
+    {
+      if (GET_CODE (high) != AND || !CONST_INT_P (XEXP (high, 1))
+	  || INTVAL (XEXP (high, 1)) != 0xff00)
+	return false;
+      high = XEXP (high, 0);
+      shift = 8;
+    }
+  else if (low_mode != (TARGET_64BIT ? SImode : HImode))
+    return false;
+
+  return GET_CODE (high) == ASHIFT && GET_MODE (high) == mode
+	 && register_operand (XEXP (high, 0), mode)
+	 && CONST_INT_P (XEXP (high, 1))
+	 && INTVAL (XEXP (high, 1)) == shift;
+}
+
+/* Return true if X is a word_mode ZERO_EXTRACT or SIGN_EXTRACT of a
+   register with a constant field inside it, and the tune fuses the
+   slli + srli (respectively srai) pair that implements it.  */
+
+static bool
+riscv_fused_bitfield_extract_p (rtx x)
+{
+  unsigned HOST_WIDE_INT ops = RISCV_FUSE_BFEXT;
+  if (GET_CODE (x) == ZERO_EXTRACT)
+    ops |= RISCV_FUSE_BFEXT_SRLI;
+  if (!(riscv_get_fusible_ops () & ops) || GET_MODE (x) != word_mode)
+    return false;
+
+  rtx op = XEXP (x, 0);
+  rtx len = XEXP (x, 1);
+  rtx pos = XEXP (x, 2);
+  return ((REG_P (op) || (SUBREG_P (op) && REG_P (SUBREG_REG (op))))
+	  && CONST_INT_P (len)
+	  && CONST_INT_P (pos)
+	  && IN_RANGE (INTVAL (len), 1, BITS_PER_WORD)
+	  && IN_RANGE (INTVAL (pos), 0, BITS_PER_WORD - INTVAL (len)));
+}
+
+>>>>>>> ee2cea7cced (RISC-V: Cost fused bitfield extracts as a single shift)
 /* Implement TARGET_RTX_COSTS.  */
 
 #define SINGLE_SHIFT_COST 1
@@ -4644,6 +4710,12 @@ riscv_rtx_costs (rtx x, machine_mode mode, int outer_code, int opno ATTRIBUTE_UN
       if (TARGET_XTHEADBB && outer_code == SET
 	  && CONST_INT_P (XEXP (x, 1))
 	  && CONST_INT_P (XEXP (x, 2)))
+	{
+	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
+	  return true;
+	}
+      /* A slli + srli/srai pair that the core fuses.  */
+      if (speed && outer_code == SET && riscv_fused_bitfield_extract_p (x))
 	{
 	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
 	  return true;
