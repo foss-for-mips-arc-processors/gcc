@@ -44,6 +44,11 @@ riscv_macro_fusion_p (void)
   return riscv_get_fusible_ops () != RISCV_FUSE_NOTHING;
 }
 
+/* A LUI_OPERAND accepts (const_int 0), but we won't emit that as LUI.
+   Reject that case explicitly.  */
+
+#define LUI_NONZERO_OPERAND(value) ((value) != 0 && LUI_OPERAND (value))
+
 /* Return true iff the instruction fusion described by OP is enabled.  */
 
 static bool
@@ -2067,6 +2072,65 @@ riscv_fuse_li_branch (rtx_insn *prev, rtx_insn *curr)
 	  || riscv_fuse_same_reg_p (XEXP (cond, 1), dest));
 }
 
+/* Check for RISCV_FUSE_LI_STORE fusion.
+   prev (li) == (set (reg:DI rT) (const_int imm12))
+   curr (st) == (set (mem:DI (plus:DI (reg:DI rB) (const_int))) (reg:DI rT))  */
+
+static bool
+riscv_fuse_li_store (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, NULL))
+    return false;
+
+  struct riscv_fusion_mem_info mem;
+  if (riscv_insn_is_li_p (prev)
+      && riscv_fuse_mem_p (curr, &mem)
+      && mem.type == SCHED_FUSION_ST
+      && !mem.fp_p
+      && riscv_fuse_same_reg_p (mem.reg, SET_DEST (prev_set)))
+    return true;
+
+  return false;
+}
+
+/* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
+   an integer store.  */
+
+static bool
+riscv_lui_st_pair_p (rtx_insn *lui, rtx_insn *store, rtx lui_set)
+{
+  struct riscv_fusion_mem_info mem;
+  if (riscv_regno (SET_DEST (lui_set)) == INVALID_REGNUM
+      || !riscv_fuse_mem_p (store, &mem)
+      || mem.type != SCHED_FUSION_ST
+      || mem.fp_p)
+    return false;
+
+  rtx src = SET_SRC (lui_set);
+  return ((get_attr_type (lui) == TYPE_MOVE && GET_CODE (src) == HIGH)
+	  || (CONST_INT_P (src)
+	      && LUI_NONZERO_OPERAND (INTVAL (src))));
+}
+
+/* Check for RISCV_FUSE_LUI_ST fusion.
+   prev (lui) == (set (reg:DI rD) (const_int UPPER_IMM_20))
+   curr (st)  == (set (mem:DI (plus:DI (reg:DI rX) (const_int))) (reg:DI rS))
+   OR (reversed)
+   prev (st)  == (set (mem:DI (plus:DI (reg:DI rX) (const_int))) (reg:DI rS))
+   curr (lui) == (set (reg:DI rD) (const_int UPPER_IMM_20))  */
+
+static bool
+riscv_fuse_lui_st (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set, curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set))
+    return false;
+
+  return (riscv_lui_st_pair_p (prev, curr, prev_set)
+	  || riscv_lui_st_pair_p (curr, prev, curr_set));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2150,6 +2214,10 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_mult_add, "RISCV_FUSE_MULT_ADD" },
   { RISCV_FUSE_LI_BRANCH,
     riscv_fuse_li_branch, "RISCV_FUSE_LI_BRANCH" },
+  { RISCV_FUSE_LI_STORE,
+    riscv_fuse_li_store, "RISCV_FUSE_LI_STORE" },
+  { RISCV_FUSE_LUI_ST,
+    riscv_fuse_lui_st, "RISCV_FUSE_LUI_ST" },
 };
 
 /* Return the name of fusion operation OP.  */
