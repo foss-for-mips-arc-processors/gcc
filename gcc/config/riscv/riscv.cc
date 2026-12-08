@@ -4603,6 +4603,29 @@ riscv_pack_expr_p (rtx x, machine_mode mode)
 	 && INTVAL (XEXP (high, 1)) == shift;
 }
 
+/* Return true if X is a word_mode ZERO_EXTRACT or SIGN_EXTRACT of a
+   register with a constant field inside it, and the tune fuses the
+   slli + srli (respectively srai) pair that implements it.  */
+
+static bool
+riscv_fused_bitfield_extract_p (rtx x)
+{
+  unsigned HOST_WIDE_INT ops = RISCV_FUSE_BFEXT;
+  if (GET_CODE (x) == ZERO_EXTRACT)
+    ops |= RISCV_FUSE_BFEXT_SRLI;
+  if (!(riscv_get_fusible_ops () & ops) || GET_MODE (x) != word_mode)
+    return false;
+
+  rtx op = XEXP (x, 0);
+  rtx len = XEXP (x, 1);
+  rtx pos = XEXP (x, 2);
+  return ((REG_P (op) || (SUBREG_P (op) && REG_P (SUBREG_REG (op))))
+	  && CONST_INT_P (len)
+	  && CONST_INT_P (pos)
+	  && IN_RANGE (INTVAL (len), 1, BITS_PER_WORD)
+	  && IN_RANGE (INTVAL (pos), 0, BITS_PER_WORD - INTVAL (len)));
+}
+
 /* Implement TARGET_RTX_COSTS.  */
 
 #define SINGLE_SHIFT_COST 1
@@ -4926,6 +4949,12 @@ riscv_rtx_costs (rtx x, machine_mode mode, int outer_code, int opno ATTRIBUTE_UN
       if (TARGET_XTHEADBB && outer_code == SET
 	  && CONST_INT_P (XEXP (x, 1))
 	  && CONST_INT_P (XEXP (x, 2)))
+	{
+	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
+	  return true;
+	}
+      /* A slli + srli/srai pair that the core fuses.  */
+      if (speed && outer_code == SET && riscv_fused_bitfield_extract_p (x))
 	{
 	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
 	  return true;
