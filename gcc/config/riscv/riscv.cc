@@ -957,7 +957,7 @@ static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
   riscv_tune::features ({feature::use_divmod_expansion,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
-  riscv_tune::fuse ({fusion::bfext_srli}),
+  riscv_tune::fuse ({fusion::bfext_srli, fusion::mult_add}),
 };
 
 static bool riscv_avoid_shrink_wrapping_separate ();
