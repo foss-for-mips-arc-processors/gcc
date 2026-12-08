@@ -362,20 +362,20 @@ riscv_insn_is_add_type_p (rtx_insn *insn, bool *word_p = NULL)
   return true;
 }
 
-/* Matches an mv or li instruction:
-     (set (reg rd) (reg rs1))
-   or:
-     (set (reg rd) (const_int imm12)).  */
+/* Return true if INSN is a single-instruction move into a GPR and store
+   its source in *SRC_OUT.  A TYPE_MOVE insn longer than 4 bytes expands
+   to more than one instruction (for example a doubleword move on RV32 that
+   is split after reload, or a constant that needs lui+addi), so it is not
+   a single mv or li.  */
 
 static bool
-riscv_insn_is_mv_li_p (rtx_insn *insn)
+riscv_insn_is_gpr_move_p (rtx_insn *insn, rtx *src_out)
 {
   rtx set = single_set (insn);
   if (!set)
     return false;
 
   rtx dest = SET_DEST (set);
-  rtx src = SET_SRC (set);
 
   /* Pseudos are valid GPR candidates before register allocation.  */
   if (get_attr_type (insn) != TYPE_MOVE
@@ -384,20 +384,46 @@ riscv_insn_is_mv_li_p (rtx_insn *insn)
       || (HARD_REGISTER_P (dest) && !GP_REG_P (REGNO (dest))))
     return false;
 
-  enum attr_move_type move_type = get_attr_move_type (insn);
-  if (move_type == MOVE_TYPE_MOVE
-      && REG_P (src)
-      && (!HARD_REGISTER_P (src)
-	  || GP_REG_P (REGNO (src))))
-    return true;
+  *src_out = SET_SRC (set);
+  return true;
+}
 
-  if (move_type == MOVE_TYPE_CONST
-      && CONST_INT_P (src)
-      /* Distinguish an ADDI-based LI from other single-insn constants.  */
-      && SMALL_OPERAND (INTVAL (src)))
-    return true;
+/* Matches an mv instruction:
+     (set (reg rd) (reg rs1)).  */
 
-  return false;
+static bool
+riscv_insn_is_mv_p (rtx_insn *insn)
+{
+  rtx src;
+  return (riscv_insn_is_gpr_move_p (insn, &src)
+	  && get_attr_move_type (insn) == MOVE_TYPE_MOVE
+	  && REG_P (src)
+	  && (!HARD_REGISTER_P (src) || GP_REG_P (REGNO (src))));
+}
+
+/* Matches an li instruction:
+     (set (reg rd) (const_int imm12)).  */
+
+static bool
+riscv_insn_is_li_p (rtx_insn *insn)
+{
+  rtx src;
+  return (riscv_insn_is_gpr_move_p (insn, &src)
+	  && get_attr_move_type (insn) == MOVE_TYPE_CONST
+	  && CONST_INT_P (src)
+	  /* Distinguish an ADDI-based LI from other single-insn constants.  */
+	  && SMALL_OPERAND (INTVAL (src)));
+}
+
+/* Matches an mv or li instruction:
+     (set (reg rd) (reg rs1))
+   or:
+     (set (reg rd) (const_int imm12)).  */
+
+static bool
+riscv_insn_is_mv_li_p (rtx_insn *insn)
+{
+  return riscv_insn_is_mv_p (insn) || riscv_insn_is_li_p (insn);
 }
 
 /* Matches an addi-type instruction:
