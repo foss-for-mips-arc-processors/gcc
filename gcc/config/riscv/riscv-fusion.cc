@@ -1050,7 +1050,16 @@ static const struct riscv_fusion_mem_rule riscv_fusion_mem_rules[] =
     true, false, RISCV_FUSION_DEC, 1 },
   /* Allow 1-, 2-, 4- and 8-byte stores.  */
   { RISCV_FUSE_ALIGNED_STD, (1U << 1) | (1U << 2) | (1U << 4) | (1U << 8),
-    SCHED_FUSION_ST, false, true, RISCV_FUSION_ANY, 2 }
+    SCHED_FUSION_ST, false, true, RISCV_FUSION_ANY, 2 },
+  /* Allow 1-, 2- and 4-byte loads with either extension, in either
+     order.  */
+  { RISCV_FUSE_ADJACENT_LOAD, (1U << 1) | (1U << 2) | (1U << 4),
+    SCHED_FUSION_LD | SCHED_FUSION_LD_SIGN_EXTEND
+    | SCHED_FUSION_LD_ZERO_EXTEND,
+    false, false, RISCV_FUSION_ANY, 1 },
+  /* Allow 1-, 2- and 4-byte stores, in either order.  */
+  { RISCV_FUSE_ADJACENT_STORE, (1U << 1) | (1U << 2) | (1U << 4),
+    SCHED_FUSION_ST, false, false, RISCV_FUSION_ANY, 1 }
 };
 
 /* Return true if MEM has a form, mode and register file accepted by RULE.
@@ -2066,6 +2075,45 @@ riscv_fuse_li_branch (rtx_insn *prev, rtx_insn *curr)
 	  || riscv_fuse_same_reg_p (XEXP (cond, 1), dest));
 }
 
+/* Check for RISCV_FUSE_ADJACENT_LOAD fusion.
+   prev (load) == (set (reg rd1) (mem (plus (reg rs1) (const_int off1))))
+		  or (set (reg rd1) (any_extend (mem ...)))
+   curr (load) == (set (reg rd2) (mem (plus (reg rs1) (const_int off2))))
+		  or (set (reg rd2) (any_extend (mem ...)))
+
+   Constraints:
+     integer loads of the same 1-, 2- or 4-byte mode
+     |off2 - off1| equals the access size, in either order
+     the lower offset is a multiple of the access size
+     rd1 != rd2 and rd1 != rs1.
+
+   Unlike RISCV_FUSE_LDST_PAIR_INC/DEC, this accepts byte, halfword and
+   zero-extending loads, and no 8-byte loads.  */
+
+static bool
+riscv_fuse_adjacent_load (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_ADJACENT_LOAD);
+}
+
+/* Check for RISCV_FUSE_ADJACENT_STORE fusion.
+   prev (store) == (set (mem (plus (reg rs1) (const_int off1))) (reg rs2))
+   curr (store) == (set (mem (plus (reg rs1) (const_int off2))) (reg rs3))
+
+   Constraints:
+     integer stores of the same 1-, 2- or 4-byte mode
+     |off2 - off1| equals the access size, in either order
+     the lower offset is a multiple of the access size.
+
+   Unlike RISCV_FUSE_LDST_PAIR_INC/DEC, this accepts byte and halfword
+   stores, and no 8-byte stores.  */
+
+static bool
+riscv_fuse_adjacent_store (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_ADJACENT_STORE);
+}
+
 /* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
    an integer store.  */
 
@@ -2249,6 +2297,10 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_mult_add, "RISCV_FUSE_MULT_ADD" },
   { RISCV_FUSE_LI_BRANCH,
     riscv_fuse_li_branch, "RISCV_FUSE_LI_BRANCH" },
+  { RISCV_FUSE_ADJACENT_LOAD,
+    riscv_fuse_adjacent_load, "RISCV_FUSE_ADJACENT_LOAD" },
+  { RISCV_FUSE_ADJACENT_STORE,
+    riscv_fuse_adjacent_store, "RISCV_FUSE_ADJACENT_STORE" },
   { RISCV_FUSE_LUI_ST,
     riscv_fuse_lui_st, "RISCV_FUSE_LUI_ST" },
   { RISCV_FUSE_LI_STORE,

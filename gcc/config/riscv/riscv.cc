@@ -1005,7 +1005,8 @@ static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({fusion::bfext_srli, fusion::mult_add, fusion::li_branch,
-		     fusion::li_store, fusion::lui_st, fusion::lui_ld_rev}),
+		     fusion::li_store, fusion::lui_st, fusion::lui_ld_rev,
+		     fusion::adjacent_load, fusion::adjacent_store}),
 };
 
 
