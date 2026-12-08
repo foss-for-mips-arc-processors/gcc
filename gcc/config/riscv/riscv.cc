@@ -959,7 +959,8 @@ static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({fusion::bfext_srli, fusion::mult_add, fusion::li_branch,
 		     fusion::li_store, fusion::lui_st, fusion::lui_ld_rev,
-		     fusion::adjacent_load, fusion::adjacent_store}),
+		     fusion::adjacent_load, fusion::adjacent_store,
+		     fusion::ls_update}),
 };
 
 static bool riscv_avoid_shrink_wrapping_separate ();

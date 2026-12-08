@@ -2016,6 +2016,108 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
   return false;
 }
 
+/* Return true if PREV, an integer load or store, and CURR, an integer ALU
+   instruction, form one half of a RISCV_FUSE_LS_UPDATE pair:
+     prev (load)  == (set (reg rd1) (mem (rb, offset)))
+		     or (set (reg rd1) (any_extend (mem (rb, offset))))
+     prev (store) == (set (mem (rb, offset)) (reg rs))
+     curr (op)    == (set (reg rd2) (op (reg rb) ...))
+     curr (mv)    == (set (reg rd2) (reg rb))
+
+   Constraints:
+     the first register source of CURR is the base register rb
+     the source of CURR is not a constant
+     for a load, rd1 != rb, rd1 != rd2 and CURR does not read rd1
+     for a store, a second register source of CURR, if any, is rs.  */
+
+static bool
+riscv_ls_update_pair_p (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, NULL, &curr_set))
+    return false;
+
+  enum attr_type c_type = get_attr_type (curr);
+  if (!(c_type == TYPE_ARITH
+	|| c_type == TYPE_LOGICAL
+	|| c_type == TYPE_SHIFT
+	|| c_type == TYPE_SLT
+	|| c_type == TYPE_BITMANIP
+	|| c_type == TYPE_MIN
+	|| c_type == TYPE_MAX
+	|| c_type == TYPE_MINU
+	|| c_type == TYPE_MAXU
+	|| c_type == TYPE_CLZ
+	|| c_type == TYPE_CTZ
+	|| c_type == TYPE_MOVE))
+    return false;
+
+  rtx c_src = SET_SRC (curr_set);
+  if (CONSTANT_P (c_src))
+    return false;
+
+  unsigned int c_rs1 = INVALID_REGNUM;
+  unsigned int c_rs2 = INVALID_REGNUM;
+
+  if (REG_P (c_src) || SUBREG_P (c_src))
+    c_rs1 = riscv_regno (c_src);
+  else
+    {
+      rtx op = c_src;
+      if (GET_CODE (op) == NOT && BINARY_P (XEXP (op, 0)))
+	op = XEXP (op, 0);
+
+      const char *fmt = GET_RTX_FORMAT (GET_CODE (op));
+      for (int i = 0; i < GET_RTX_LENGTH (GET_CODE (op)); i++)
+	{
+	  if (fmt[i] != 'e')
+	    continue;
+
+	  rtx x = XEXP (op, i);
+	  if (GET_CODE (x) == NOT)
+	    x = XEXP (x, 0);
+	  unsigned int regno = riscv_regno (x);
+	  if (regno == INVALID_REGNUM)
+	    continue;
+
+	  if (c_rs1 == INVALID_REGNUM)
+	    c_rs1 = regno;
+	  else
+	    {
+	      c_rs2 = regno;
+	      break;
+	    }
+	}
+    }
+
+  if (c_rs1 == INVALID_REGNUM)
+    return false;
+
+  struct riscv_fusion_mem_info mem;
+  if (!riscv_fuse_mem_p (prev, &mem) || mem.fp_p)
+    return false;
+
+  unsigned int base_regno = riscv_regno (mem.addr.reg);
+  if (base_regno != c_rs1)
+    return false;
+
+  if (mem.type != SCHED_FUSION_ST)
+    {
+      unsigned int p_rd = riscv_regno (mem.reg);
+      unsigned int c_rd = riscv_regno (SET_DEST (curr_set));
+      return (p_rd != INVALID_REGNUM
+	      && c_rd != INVALID_REGNUM
+	      && p_rd != base_regno
+	      && p_rd != c_rd
+	      && !reg_overlap_mentioned_p (mem.reg, c_src));
+    }
+
+  if (c_rs2 == INVALID_REGNUM)
+    return true;
+
+  return riscv_regno (mem.reg) == c_rs2;
+}
+
 /* Check for RISCV_FUSE_MULT_ADD fusion.
    On RV32:
    prev (mul) == (set (reg rD) (mult:SI (reg:SI rS1) (reg:SI rS2)))
@@ -2112,6 +2214,17 @@ static bool
 riscv_fuse_adjacent_store (rtx_insn *prev, rtx_insn *curr)
 {
   return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_ADJACENT_STORE);
+}
+
+/* Check for RISCV_FUSE_LS_UPDATE fusion: an integer load or store and an
+   integer ALU instruction that reads the base register of the access, in
+   either order.  See riscv_ls_update_pair_p for the exact constraints.  */
+
+static bool
+riscv_fuse_ls_update (rtx_insn *prev, rtx_insn *curr)
+{
+  return (riscv_ls_update_pair_p (prev, curr)
+	  || riscv_ls_update_pair_p (curr, prev));
 }
 
 /* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
@@ -2301,6 +2414,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_adjacent_load, "RISCV_FUSE_ADJACENT_LOAD" },
   { RISCV_FUSE_ADJACENT_STORE,
     riscv_fuse_adjacent_store, "RISCV_FUSE_ADJACENT_STORE" },
+  { RISCV_FUSE_LS_UPDATE,
+    riscv_fuse_ls_update, "RISCV_FUSE_LS_UPDATE" },
   { RISCV_FUSE_LUI_ST,
     riscv_fuse_lui_st, "RISCV_FUSE_LUI_ST" },
   { RISCV_FUSE_LI_STORE,
