@@ -4689,6 +4689,37 @@ riscv_pack_expr_p (rtx x, machine_mode mode)
 	 && INTVAL (XEXP (high, 1)) == shift;
 }
 
+/* Return true if X, a ZERO_EXTRACT or SIGN_EXTRACT, is
+     (zero_extract (reg) (const_int len) (const_int pos))
+   or
+     (sign_extract (reg) (const_int len) (const_int pos))
+   with the field inside the register, and the current tune fuses the
+   slli + srli (respectively srai) pair that implements it.  */
+
+static bool
+riscv_fused_bitfield_extract_p (rtx x)
+{
+  scalar_int_mode mode;
+  rtx op = XEXP (x, 0);
+  rtx len = XEXP (x, 1);
+  rtx pos = XEXP (x, 2);
+  if (!is_a <scalar_int_mode> (GET_MODE (x), &mode)
+      || !(REG_P (op) || (SUBREG_P (op) && REG_P (SUBREG_REG (op))))
+      || !CONST_INT_P (len)
+      || !CONST_INT_P (pos))
+    return false;
+
+  HOST_WIDE_INT bitsize = GET_MODE_BITSIZE (mode);
+  if (!IN_RANGE (INTVAL (len), 1, bitsize)
+      || !IN_RANGE (INTVAL (pos), 0, bitsize - INTVAL (len)))
+    return false;
+
+  enum riscv_fusion_pairs op_bit = (GET_CODE (x) == ZERO_EXTRACT
+				    ? RISCV_FUSE_BFEXT_SRLI
+				    : RISCV_FUSE_BFEXT_SRAI);
+  return (riscv_get_fusible_ops () & op_bit) != 0;
+}
+
 /* Implement TARGET_RTX_COSTS.  */
 
 #define SINGLE_SHIFT_COST 1
@@ -5012,6 +5043,12 @@ riscv_rtx_costs (rtx x, machine_mode mode, int outer_code, int opno ATTRIBUTE_UN
       if (TARGET_XTHEADBB && outer_code == SET
 	  && CONST_INT_P (XEXP (x, 1))
 	  && CONST_INT_P (XEXP (x, 2)))
+	{
+	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
+	  return true;
+	}
+      /* A slli + srli/srai pair that the core fuses.  */
+      if (outer_code == SET && riscv_fused_bitfield_extract_p (x))
 	{
 	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
 	  return true;
