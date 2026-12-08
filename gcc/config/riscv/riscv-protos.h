@@ -926,6 +926,7 @@ enum riscv_fusion_pairs
   RISCV_FUSE_LUI_ST = HOST_WIDE_INT_1U << 31,
   RISCV_FUSE_LUI_LD_REV = HOST_WIDE_INT_1U << 32,
   RISCV_FUSE_SUBWORD_LD_PAIR = HOST_WIDE_INT_1U << 33,
+  RISCV_FUSE_LS_UPDATE = HOST_WIDE_INT_1U << 34,
   /* A core that fuses both signed and unsigned bitfield extracts.  */
   RISCV_FUSE_BFEXT = RISCV_FUSE_BFEXT_SRLI | RISCV_FUSE_BFEXT_SRAI,
 };

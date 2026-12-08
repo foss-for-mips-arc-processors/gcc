@@ -1080,7 +1080,7 @@ static const struct riscv_tune_param arcv_rhx100_tune_info = {
    | RISCV_FUSE_LI_BRANCH | RISCV_FUSE_LI_STORE
    | RISCV_FUSE_LUI_ST | RISCV_FUSE_LUI_LD_REV
    | RISCV_FUSE_LDST_PAIR_INC | RISCV_FUSE_LDST_PAIR_DEC
-   | RISCV_FUSE_SUBWORD_LD_PAIR),	       /* fusible_ops */
+   | RISCV_FUSE_SUBWORD_LD_PAIR | RISCV_FUSE_LS_UPDATE), /* fusible_ops */
   NULL,					       /* vector cost */
   NULL,					       /* function_align */
   NULL,					       /* jump_align */
