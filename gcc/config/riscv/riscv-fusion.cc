@@ -2046,6 +2046,27 @@ riscv_fuse_mult_add (rtx_insn *prev, rtx_insn *curr)
   return riscv_fuse_same_reg_p (XEXP (curr_src, 0), SET_DEST (prev_set));
 }
 
+/* Check for RISCV_FUSE_LI_BRANCH fusion.
+   prev (li)     == (set (reg rD) (const_int imm12))
+   curr (branch) == (set (pc) (if_then_else (cond (reg rS1) (reg rS2))
+					     (label_ref) (pc)))
+
+   Constraints:
+     rD == rS1 or rD == rS2.  */
+
+static bool
+riscv_fuse_li_branch (rtx_insn *prev, rtx_insn *curr)
+{
+  /* riscv_fuse_sets_p rejects conditional jumps, so do not use it here.  */
+  if (!riscv_insn_is_li_p (prev) || !any_condjump_p (curr))
+    return false;
+
+  rtx dest = SET_DEST (single_set (prev));
+  rtx cond = XEXP (SET_SRC (pc_set (curr)), 0);
+  return (riscv_fuse_same_reg_p (XEXP (cond, 0), dest)
+	  || riscv_fuse_same_reg_p (XEXP (cond, 1), dest));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2127,6 +2148,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_logic_logic, "RISCV_FUSE_LOGIC_LOGIC" },
   { RISCV_FUSE_MULT_ADD,
     riscv_fuse_mult_add, "RISCV_FUSE_MULT_ADD" },
+  { RISCV_FUSE_LI_BRANCH,
+    riscv_fuse_li_branch, "RISCV_FUSE_LI_BRANCH" },
 };
 
 /* Return the name of fusion operation OP.  */

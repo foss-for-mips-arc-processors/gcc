@@ -1076,7 +1076,8 @@ static const struct riscv_tune_param arcv_rhx100_tune_info = {
   false,				       /* overlap_op_by_pieces */
   true,					       /* use_zero_stride_load */
   false,				       /* speculative_sched_vsetvl */
-  (RISCV_FUSE_BFEXT_SRLI | RISCV_FUSE_MULT_ADD), /* fusible_ops */
+  (RISCV_FUSE_BFEXT_SRLI | RISCV_FUSE_MULT_ADD
+   | RISCV_FUSE_LI_BRANCH),		       /* fusible_ops */
   NULL,					       /* vector cost */
   NULL,					       /* function_align */
   NULL,					       /* jump_align */
