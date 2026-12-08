@@ -1,5 +1,10 @@
+<<<<<<< HEAD
 /* Subroutines used for code generation for Synopsys ARC-V processors.
    Copyright (C) 2025 Free Software Foundation, Inc.
+=======
+/* Subroutines used for code generation for ARC-V processors.
+   Copyright (C) 2026 Free Software Foundation, Inc.
+>>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
 
 This file is part of GCC.
 
@@ -23,6 +28,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "system.h"
 #include "coretypes.h"
 #include "backend.h"
+<<<<<<< HEAD
 #include "target.h"
 #include "rtl.h"
 #include "tree.h"
@@ -522,4 +528,241 @@ arcv_fmadd_acc_bypass_p (rtx_insn *out_insn, rtx_insn *in_insn)
     acc = XEXP (acc, 0);
 
   return REG_P (acc) && REGNO (acc) == REGNO (SET_DEST (out_set));
+=======
+#include "rtl.h"
+#include "df.h"
+#include "tm_p.h"
+#include "insn-config.h"
+#include "insn-attr.h"
+#include "recog.h"
+#include "sched-int.h"
+
+/* Scheduler state tracking for dual-pipe ARCV architectures.  */
+
+struct arcv_sched_state {
+  /* True if the ALU pipe has been scheduled for the current cycle.
+     The ALU pipe handles arithmetic, logical, and other computational
+     instructions.  */
+  int alu_pipe_scheduled_p;
+
+  /* True if pipe B has been scheduled for the current cycle.
+     Pipe B is the second execution pipe, typically used for memory
+     operations (loads/stores) but can also handle other instructions.  */
+  int pipeB_scheduled_p;
+};
+
+static struct arcv_sched_state sched_state;
+
+/* Try to reorder ready queue to promote ARCV fusion opportunities.
+   Returns the number of instructions that can be issued this cycle.  */
+
+int
+arcv_sched_reorder2 (rtx_insn **ready, int *n_readyp)
+{
+  if (sched_fusion)
+    return riscv_cached_can_issue_more;
+
+  if (!riscv_cached_can_issue_more)
+    return 0;
+
+  /* Try to fuse a memory last_scheduled_insn.  */
+  if (!sched_state.pipeB_scheduled_p && riscv_last_scheduled_insn
+      && ready && *n_readyp > 0
+      && !SCHED_GROUP_P (riscv_last_scheduled_insn)
+      && (get_attr_type (riscv_last_scheduled_insn) == TYPE_LOAD
+	  || get_attr_type (riscv_last_scheduled_insn) == TYPE_STORE))
+    {
+      for (int i = 1; i <= *n_readyp; i++)
+       {
+	 rtx_insn *next_insn
+	   = next_nonnote_nondebug_insn_bb (ready[*n_readyp - i]);
+	 /* Try to fuse the last_scheduled_insn with.  */
+	 /* Fuse only with nondebug insn.  */
+	 if (NONDEBUG_INSN_P (ready[*n_readyp - i])
+	     /* Which have not been already fused.  */
+	     && !SCHED_GROUP_P (ready[*n_readyp - i])
+	     && (!next_insn || !NONDEBUG_INSN_P (next_insn)
+		 || !SCHED_GROUP_P (next_insn))
+	     && riscv_macro_fusion_pair_p (riscv_last_scheduled_insn,
+					   ready[*n_readyp - i]))
+	   {
+	     std::swap (ready[*n_readyp - 1], ready[*n_readyp - i]);
+	     SCHED_GROUP_P (ready[*n_readyp - 1]) = 1;
+	     sched_state.pipeB_scheduled_p = 1;
+	     return riscv_cached_can_issue_more;
+	  }
+       }
+      sched_state.pipeB_scheduled_p = 1;
+    }
+
+  /* Try to fuse a non-memory last_scheduled_insn.  */
+  if ((!sched_state.alu_pipe_scheduled_p || !sched_state.pipeB_scheduled_p)
+      && riscv_last_scheduled_insn && ready && *n_readyp > 0
+      && !SCHED_GROUP_P (riscv_last_scheduled_insn)
+      && (get_attr_type (riscv_last_scheduled_insn) != TYPE_LOAD
+	  && get_attr_type (riscv_last_scheduled_insn) != TYPE_STORE))
+    {
+      for (int i = 1; i <= *n_readyp; i++)
+       {
+	 rtx_insn* next_insn
+	   = next_nonnote_nondebug_insn_bb (ready[*n_readyp - i]);
+	 if (NONDEBUG_INSN_P (ready[*n_readyp - i])
+	     && !SCHED_GROUP_P (ready[*n_readyp - i])
+	     && active_insn_p (ready[*n_readyp - i])
+	     && (!next_insn || !NONDEBUG_INSN_P (next_insn)
+		 || !SCHED_GROUP_P (next_insn))
+	     && riscv_macro_fusion_pair_p (riscv_last_scheduled_insn,
+					   ready[*n_readyp - i]))
+	   {
+	     if (get_attr_type (ready[*n_readyp - i]) == TYPE_LOAD
+		 || get_attr_type (ready[*n_readyp - i]) == TYPE_STORE)
+	     {
+	       if (sched_state.pipeB_scheduled_p)
+		 continue;
+	       else
+		 sched_state.pipeB_scheduled_p = 1;
+	     }
+	     else if (!sched_state.alu_pipe_scheduled_p)
+	       sched_state.alu_pipe_scheduled_p = 1;
+	     else
+	       sched_state.pipeB_scheduled_p = 1;
+
+	     std::swap (ready[*n_readyp - 1], ready[*n_readyp - i]);
+	     SCHED_GROUP_P (ready[*n_readyp - 1]) = 1;
+	     return riscv_cached_can_issue_more;
+	   }
+       }
+      sched_state.alu_pipe_scheduled_p = 1;
+    }
+  /* When pipe B is scheduled, we can have no more memops this cycle.  */
+  if (sched_state.pipeB_scheduled_p && *n_readyp > 0
+      && NONDEBUG_INSN_P (ready[*n_readyp - 1])
+      && recog_memoized (ready[*n_readyp - 1]) >= 0
+      && !SCHED_GROUP_P (ready[*n_readyp - 1]))
+  {
+    rtx_insn *head_next = next_nonnote_nondebug_insn_bb (ready[*n_readyp - 1]);
+    if (get_attr_type (ready[*n_readyp - 1]) == TYPE_LOAD
+	|| get_attr_type (ready[*n_readyp - 1]) == TYPE_STORE
+	|| (head_next && NONDEBUG_INSN_P (head_next)
+	    && SCHED_GROUP_P (head_next) && recog_memoized (head_next) >= 0
+	    && (get_attr_type (head_next) == TYPE_LOAD
+		|| get_attr_type (head_next) == TYPE_STORE)))
+    {
+      if (sched_state.alu_pipe_scheduled_p)
+	return 0;
+
+      for (int i = 2; i <= *n_readyp; i++)
+	{
+	 rtx_insn* next_insn
+	   = next_nonnote_nondebug_insn_bb (ready[*n_readyp - i]);
+	 if ((NONDEBUG_INSN_P (ready[*n_readyp - i])
+	      && recog_memoized (ready[*n_readyp - i]) >= 0
+	      && get_attr_type (ready[*n_readyp - i]) != TYPE_LOAD
+	      && get_attr_type (ready[*n_readyp - i]) != TYPE_STORE
+	      && !SCHED_GROUP_P (ready[*n_readyp - i])
+	      && (!next_insn || !NONDEBUG_INSN_P (next_insn)
+		  || !SCHED_GROUP_P (next_insn)))
+	     || (next_insn && NONDEBUG_INSN_P (next_insn)
+		 && recog_memoized (next_insn) >= 0
+		 && get_attr_type (next_insn) != TYPE_LOAD
+		 && get_attr_type (next_insn) != TYPE_STORE))
+	   {
+	     std::swap (ready[*n_readyp - 1], ready[*n_readyp - i]);
+	     sched_state.alu_pipe_scheduled_p = 1;
+	     riscv_cached_can_issue_more = 1;
+	     return 1;
+	   }
+	}
+      return 0;
+    }
+  }
+
+  /* If all else fails, schedule a single (fused) instruction.  */
+  if (ready && *n_readyp > 0
+      && NONDEBUG_INSN_P (ready[*n_readyp - 1])
+      && recog_memoized (ready[*n_readyp - 1]) >= 0)
+  {
+    rtx_insn *next_insn = next_nonnote_nondebug_insn_bb (ready[*n_readyp - 1]);
+
+    riscv_cached_can_issue_more
+      = next_insn && NONDEBUG_INSN_P (next_insn) && SCHED_GROUP_P (next_insn)
+	? 2 : 1;
+  }
+
+  return riscv_cached_can_issue_more;
+}
+
+int
+arcv_sched_adjust_priority (rtx_insn *insn, int priority)
+{
+  /* Bump the priority of fused load-store pairs for easier
+     scheduling of the memory pipe.  The specific increase
+     value is determined empirically.  */
+  rtx_insn *next = next_nonnote_nondebug_insn_bb (insn);
+  if (next && single_set (insn) && single_set (next)
+      && SCHED_GROUP_P (next)
+      && ((get_attr_type (insn) == TYPE_STORE
+	   && get_attr_type (next) == TYPE_STORE)
+	  || (get_attr_type (insn) == TYPE_LOAD
+	      && get_attr_type (next) == TYPE_LOAD)))
+    return priority + 1;
+
+  return priority;
+}
+
+/* Adjust scheduling cost for ARCV fusion.  */
+
+int
+arcv_sched_adjust_cost (rtx_insn *insn, int dep_type, int cost)
+{
+  if (dep_type == REG_DEP_ANTI && !SCHED_GROUP_P (insn))
+    return cost + 1;
+
+  return cost;
+}
+
+bool
+arcv_can_issue_more_p (int issue_rate, int more, rtx_insn *insn)
+{
+  /* Beginning of cycle - reset variables.  */
+  if (more == issue_rate)
+    {
+      sched_state.alu_pipe_scheduled_p = 0;
+      sched_state.pipeB_scheduled_p = 0;
+    }
+
+  if (!(insn && NONDEBUG_INSN_P (insn) && SCHED_GROUP_P (insn))
+      && sched_state.alu_pipe_scheduled_p && sched_state.pipeB_scheduled_p)
+    {
+      riscv_cached_can_issue_more = 0;
+      return false;
+    }
+
+  riscv_cached_can_issue_more = more;
+
+  return true;
+}
+
+int
+arcv_sched_variable_issue (rtx_insn *insn, int more)
+{
+  rtx_insn *next = next_nonnote_nondebug_insn_bb (insn);
+  if (next && NONDEBUG_INSN_P (next) && SCHED_GROUP_P (next)
+      && single_set (insn) && single_set (next))
+    {
+      if (get_attr_type (insn) == TYPE_LOAD
+	  || get_attr_type (insn) == TYPE_STORE
+	  || get_attr_type (next) == TYPE_LOAD
+	  || get_attr_type (next) == TYPE_STORE
+	  || sched_state.alu_pipe_scheduled_p)
+	sched_state.pipeB_scheduled_p = 1;
+      else
+	sched_state.alu_pipe_scheduled_p = 1;
+    }
+
+  riscv_last_scheduled_insn = insn;
+  riscv_cached_can_issue_more = more - 1;
+
+  return riscv_cached_can_issue_more;
+>>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
 }
