@@ -1076,7 +1076,11 @@ static const struct riscv_tune_param arcv_rhx100_tune_info = {
   false,				       /* overlap_op_by_pieces */
   true,					       /* use_zero_stride_load */
   false,				       /* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,			       /* fusible_ops */
+  (RISCV_FUSE_BFEXT_SRLI | RISCV_FUSE_MULT_ADD
+   | RISCV_FUSE_LI_BRANCH | RISCV_FUSE_LI_STORE
+   | RISCV_FUSE_LUI_ST | RISCV_FUSE_LUI_LD_REV
+   | RISCV_FUSE_LDST_PAIR_INC | RISCV_FUSE_LDST_PAIR_DEC
+   | RISCV_FUSE_SUBWORD_LD_PAIR | RISCV_FUSE_LS_UPDATE), /* fusible_ops */
   NULL,					       /* vector cost */
   NULL,					       /* function_align */
   NULL,					       /* jump_align */
@@ -4685,6 +4689,37 @@ riscv_pack_expr_p (rtx x, machine_mode mode)
 	 && INTVAL (XEXP (high, 1)) == shift;
 }
 
+/* Return true if X, a ZERO_EXTRACT or SIGN_EXTRACT, is
+     (zero_extract (reg) (const_int len) (const_int pos))
+   or
+     (sign_extract (reg) (const_int len) (const_int pos))
+   with the field inside the register, and the current tune fuses the
+   slli + srli (respectively srai) pair that implements it.  */
+
+static bool
+riscv_fused_bitfield_extract_p (rtx x)
+{
+  scalar_int_mode mode;
+  rtx op = XEXP (x, 0);
+  rtx len = XEXP (x, 1);
+  rtx pos = XEXP (x, 2);
+  if (!is_a <scalar_int_mode> (GET_MODE (x), &mode)
+      || !(REG_P (op) || (SUBREG_P (op) && REG_P (SUBREG_REG (op))))
+      || !CONST_INT_P (len)
+      || !CONST_INT_P (pos))
+    return false;
+
+  HOST_WIDE_INT bitsize = GET_MODE_BITSIZE (mode);
+  if (!IN_RANGE (INTVAL (len), 1, bitsize)
+      || !IN_RANGE (INTVAL (pos), 0, bitsize - INTVAL (len)))
+    return false;
+
+  enum riscv_fusion_pairs op_bit = (GET_CODE (x) == ZERO_EXTRACT
+				    ? RISCV_FUSE_BFEXT_SRLI
+				    : RISCV_FUSE_BFEXT_SRAI);
+  return (riscv_get_fusible_ops () & op_bit) != 0;
+}
+
 /* Implement TARGET_RTX_COSTS.  */
 
 #define SINGLE_SHIFT_COST 1
@@ -5008,6 +5043,12 @@ riscv_rtx_costs (rtx x, machine_mode mode, int outer_code, int opno ATTRIBUTE_UN
       if (TARGET_XTHEADBB && outer_code == SET
 	  && CONST_INT_P (XEXP (x, 1))
 	  && CONST_INT_P (XEXP (x, 2)))
+	{
+	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
+	  return true;
+	}
+      /* A slli + srli/srai pair that the core fuses.  */
+      if (outer_code == SET && riscv_fused_bitfield_extract_p (x))
 	{
 	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
 	  return true;
@@ -12180,6 +12221,12 @@ struct last_vconfig
   rtx avl;
 } last_vconfig;
 
+/* Ready-list macro-fusion state for the current scheduling block.  */
+
+int riscv_cached_can_issue_more;
+rtx_insn *riscv_last_scheduled_insn;
+static bool riscv_last_fusion_insn_p;
+
 /* Clear LAST_VCONFIG so we have no known state.  */
 static void
 clear_vconfig (void)
@@ -12223,32 +12270,74 @@ compatible_with_last_vconfig (rtx_insn *insn)
   return true;
 }
 
-/* Implement TARGET_SCHED_INIT, we use this to track the vector configuration
-   of the last issued vector instruction.  We can then use that information
-   to potentially adjust the ready queue to issue instructions of a compatible
-   vector configuration instead of a conflicting configuration.  That will
-   reduce the number of vsetvl instructions we ultimately emit.  */
+/* Return true if INSN is part of an existing scheduling group.  */
+
+static bool
+riscv_sched_group_member_p (rtx_insn *insn)
+{
+  if (SCHED_GROUP_P (insn))
+    return true;
+
+  rtx_insn *next = next_nonnote_nondebug_insn_bb (insn);
+  return next && INSN_P (next) && SCHED_GROUP_P (next);
+}
+
+/* Implement TARGET_SCHED_INIT.  Track the vector configuration of the last
+   issued vector instruction so that reordering can reduce vsetvl instructions.
+   Also reset the ready-list fusion state for each scheduling block.  */
 static void
 riscv_sched_init (FILE *, int, int)
 {
   clear_vconfig ();
+  riscv_cached_can_issue_more = riscv_issue_rate ();
+  riscv_last_scheduled_insn = NULL;
+  riscv_last_fusion_insn_p = false;
 }
 
 /* Implement TARGET_SCHED_VARIABLE_ISSUE.  */
 static int
 riscv_sched_variable_issue (FILE *, int, rtx_insn *insn, int more)
 {
+  if (TARGET_ARCV_RHX100
+      && !arcv_can_issue_more_p (riscv_issue_rate (), more, insn))
+    {
+      riscv_cached_can_issue_more = 0;
+      return 0;
+    }
+
   if (DEBUG_INSN_P (insn))
-    return more;
+    {
+      riscv_cached_can_issue_more = more;
+      return more;
+    }
 
   rtx_code code = GET_CODE (PATTERN (insn));
   if (code == USE || code == CLOBBER)
-    return more;
+    {
+      riscv_cached_can_issue_more = more;
+      return more;
+    }
+
+  bool fusion_p = riscv_sched_group_member_p (insn);
+  if (!fusion_p
+      && !sched_fusion
+      && riscv_last_scheduled_insn
+      && !riscv_last_fusion_insn_p
+      && (BLOCK_FOR_INSN (riscv_last_scheduled_insn)
+	  == BLOCK_FOR_INSN (insn))
+      && riscv_get_fusion_pair_type (riscv_last_scheduled_insn, insn)
+	 != RISCV_FUSE_NOTHING)
+    fusion_p = true;
+  riscv_last_fusion_insn_p = fusion_p;
+  riscv_last_scheduled_insn = insn;
 
   /* GHOST insns are used for blockage and similar cases which
      effectively end a cycle.  */
   if (get_attr_type (insn) == TYPE_GHOST)
-    return 0;
+    {
+      riscv_cached_can_issue_more = 0;
+      return 0;
+    }
 
   /* If we ever encounter an insn with an unknown type, trip
      an assert so we can find and fix this problem.  */
@@ -12282,17 +12371,80 @@ riscv_sched_variable_issue (FILE *, int, rtx_insn *insn, int more)
 	  last_vconfig.ma = mask_agnostic_p (insn);
 	}
     }
+  if (TARGET_ARCV_RHX100)
+    {
+      more = arcv_sched_variable_issue (insn, more);
+      riscv_cached_can_issue_more = more;
+      return more;
+    }
 
-  return more - 1;
+  riscv_cached_can_issue_more = more - 1;
+  return riscv_cached_can_issue_more;
 }
 
-/* Implement TARGET_SCHED_REORDER.  The goal here is to look at the ready
-   queue and reorder it ever so slightly to encourage issuing an insn with
-   the same vector configuration as the most recently issued vector
-   instruction.  That will reduce vsetvl instructions.  */
-static int
-riscv_sched_reorder (FILE *, int, rtx_insn **ready, int *nreadyp, int)
+/* Move a fusion partner in the highest-priority window to the next slot
+   without disturbing existing scheduling groups.  */
+
+static bool
+riscv_sched_reorder_fusion (FILE *file, int verbose, rtx_insn **ready,
+			    int nready)
 {
+  if (sched_fusion
+      || sel_sched_p ()
+      || !riscv_macro_fusion_p ()
+      || !riscv_last_scheduled_insn
+      || riscv_last_fusion_insn_p
+      || nready == 0)
+    return false;
+
+  int priority = INSN_PRIORITY (ready[nready - 1]);
+  for (int i = nready - 1; i >= 0; --i)
+    {
+      rtx_insn *insn = ready[i];
+
+      if (INSN_PRIORITY (insn) < priority)
+	break;
+
+      if (riscv_sched_group_member_p (insn))
+	continue;
+
+      if (BLOCK_FOR_INSN (insn)
+	  != BLOCK_FOR_INSN (riscv_last_scheduled_insn))
+	continue;
+
+      if (riscv_get_fusion_pair_type (riscv_last_scheduled_insn, insn)
+	  == RISCV_FUSE_NOTHING)
+	continue;
+
+      if (i != nready - 1)
+	{
+	  for (int j = i; j < nready - 1; ++j)
+	    ready[j] = ready[j + 1];
+	  ready[nready - 1] = insn;
+
+	  if (verbose && file)
+	    fprintf (file, ";;\t\tFusion reorder: (%d, %d)\n",
+		     INSN_UID (riscv_last_scheduled_insn), INSN_UID (insn));
+	}
+      return true;
+    }
+
+  return false;
+}
+
+/* Implement TARGET_SCHED_REORDER.  Try to keep a macro-fusion pair adjacent
+   across a cycle boundary, then prefer an instruction with the same vector
+   configuration as the last issued vector instruction to reduce vsetvl
+   instructions.  */
+static int
+riscv_sched_reorder (FILE *file, int verbose, rtx_insn **ready,
+		     int *nreadyp, int)
+{
+  riscv_cached_can_issue_more = riscv_issue_rate ();
+
+  if (riscv_sched_reorder_fusion (file, verbose, ready, *nreadyp))
+    return riscv_cached_can_issue_more;
+
   /* If we don't have a valid prior vector configuration, then there is
      no point in reordering the ready queue, similarly if there is
      just one entry in the queue.  */
@@ -12338,7 +12490,19 @@ riscv_sched_reorder (FILE *, int, rtx_insn **ready, int *nreadyp, int)
   return riscv_issue_rate ();
 }
 
+/* Implement TARGET_SCHED_REORDER2.  */
 
+static int
+riscv_sched_reorder2 (FILE *file, int verbose, rtx_insn **ready,
+		      int *nreadyp, int)
+{
+  if (TARGET_ARCV_RHX100)
+    return arcv_sched_reorder2 (ready, nreadyp);
+
+  if (riscv_cached_can_issue_more > 0)
+    riscv_sched_reorder_fusion (file, verbose, ready, *nreadyp);
+  return riscv_cached_can_issue_more;
+}
 
 /* Return the set of fusible operations for the current tune.  */
 
@@ -12354,11 +12518,15 @@ riscv_get_fusible_ops (void)
    eight times more execution cycles than the same insn with LMUL == 1.
    As this may cause very high latencies which lead to scheduling artifacts
    we currently only perform the adjustment when -madjust-lmul-cost is given.
+   The ARC-V RHX-100 has its own adjustment, see arcv_sched_adjust_cost.
    */
 static int
-riscv_sched_adjust_cost (rtx_insn *, int, rtx_insn *insn, int cost,
-			 unsigned int)
+riscv_sched_adjust_cost (rtx_insn *consumer, int dep_type, rtx_insn *insn,
+			 int cost, unsigned int)
 {
+  /* Use ARCV-specific cost adjustment for RHX-100.  */
+  if (TARGET_ARCV_RHX100)
+    return arcv_sched_adjust_cost (consumer, dep_type, cost);
 
   /* Only do adjustments for the generic out-of-order and spacemit_x60
      scheduling model.  */
@@ -12419,6 +12587,17 @@ riscv_sched_adjust_cost (rtx_insn *, int, rtx_insn *insn, int cost,
   int new_cost = MAX (cost > 0 ? 1 : 0, cost * factor);
 
   return new_cost;
+}
+
+/* Implement TARGET_SCHED_ADJUST_PRIORITY hook.  */
+
+static int
+riscv_sched_adjust_priority (rtx_insn *insn, int priority)
+{
+  if (TARGET_ARCV_RHX100)
+    return arcv_sched_adjust_priority (insn, priority);
+
+  return priority;
 }
 
 /* Implement TARGET_SCHED_CAN_SPECULATE_INSN hook.  Return true if insn
@@ -17582,8 +17761,14 @@ riscv_memtag_tag_bitsize ()
 #undef  TARGET_SCHED_REORDER
 #define TARGET_SCHED_REORDER riscv_sched_reorder
 
+#undef TARGET_SCHED_REORDER2
+#define TARGET_SCHED_REORDER2 riscv_sched_reorder2
+
 #undef  TARGET_SCHED_ADJUST_COST
 #define TARGET_SCHED_ADJUST_COST riscv_sched_adjust_cost
+
+#undef  TARGET_SCHED_ADJUST_PRIORITY
+#define TARGET_SCHED_ADJUST_PRIORITY riscv_sched_adjust_priority
 
 #undef TARGET_SCHED_REASSOCIATION_WIDTH
 #define TARGET_SCHED_REASSOCIATION_WIDTH riscv_reassociation_width

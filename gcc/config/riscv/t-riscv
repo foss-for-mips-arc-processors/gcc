@@ -213,6 +213,13 @@ riscv-zicfilp.o: $(srcdir)/config/riscv/riscv-zicfilp.cc \
 	$(COMPILER) -c $(ALL_COMPILERFLAGS) $(ALL_CPPFLAGS) $(INCLUDES) \
 		$(srcdir)/config/riscv/riscv-zicfilp.cc
 
+arcv.o: $(srcdir)/config/riscv/arcv.cc $(CONFIG_H) $(SYSTEM_H) \
+  coretypes.h $(BACKEND_H) $(RTL_H) $(DF_H) $(TM_P_H) insn-config.h \
+  insn-attr.h $(RECOG_H) sched-int.h \
+  $(srcdir)/config/riscv/riscv-protos.h
+	$(COMPILE) $<
+	$(POSTCOMPILE)
+
 PASSES_EXTRA += $(srcdir)/config/riscv/riscv-passes.def
 
 $(common_out_file): $(srcdir)/config/riscv/riscv-cores.def \

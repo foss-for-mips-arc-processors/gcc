@@ -44,6 +44,11 @@ riscv_macro_fusion_p (void)
   return riscv_get_fusible_ops () != RISCV_FUSE_NOTHING;
 }
 
+/* A LUI_OPERAND accepts (const_int 0), but we won't emit that as LUI.
+   Reject that case explicitly.  */
+
+#define LUI_NONZERO_OPERAND(value) ((value) != 0 && LUI_OPERAND (value))
+
 /* Return true iff the instruction fusion described by OP is enabled.  */
 
 static bool
@@ -362,20 +367,20 @@ riscv_insn_is_add_type_p (rtx_insn *insn, bool *word_p = NULL)
   return true;
 }
 
-/* Matches an mv or li instruction:
-     (set (reg rd) (reg rs1))
-   or:
-     (set (reg rd) (const_int imm12)).  */
+/* Return true if INSN is a single-instruction move into a GPR and store
+   its source in *SRC_OUT.  A TYPE_MOVE insn longer than 4 bytes expands
+   to more than one instruction (for example a doubleword move on RV32 that
+   is split after reload, or a constant that needs lui+addi), so it is not
+   a single mv or li.  */
 
 static bool
-riscv_insn_is_mv_li_p (rtx_insn *insn)
+riscv_insn_is_gpr_move_p (rtx_insn *insn, rtx *src_out)
 {
   rtx set = single_set (insn);
   if (!set)
     return false;
 
   rtx dest = SET_DEST (set);
-  rtx src = SET_SRC (set);
 
   /* Pseudos are valid GPR candidates before register allocation.  */
   if (get_attr_type (insn) != TYPE_MOVE
@@ -384,20 +389,46 @@ riscv_insn_is_mv_li_p (rtx_insn *insn)
       || (HARD_REGISTER_P (dest) && !GP_REG_P (REGNO (dest))))
     return false;
 
-  enum attr_move_type move_type = get_attr_move_type (insn);
-  if (move_type == MOVE_TYPE_MOVE
-      && REG_P (src)
-      && (!HARD_REGISTER_P (src)
-	  || GP_REG_P (REGNO (src))))
-    return true;
+  *src_out = SET_SRC (set);
+  return true;
+}
 
-  if (move_type == MOVE_TYPE_CONST
-      && CONST_INT_P (src)
-      /* Distinguish an ADDI-based LI from other single-insn constants.  */
-      && SMALL_OPERAND (INTVAL (src)))
-    return true;
+/* Matches an mv instruction:
+     (set (reg rd) (reg rs1)).  */
 
-  return false;
+static bool
+riscv_insn_is_mv_p (rtx_insn *insn)
+{
+  rtx src;
+  return (riscv_insn_is_gpr_move_p (insn, &src)
+	  && get_attr_move_type (insn) == MOVE_TYPE_MOVE
+	  && REG_P (src)
+	  && (!HARD_REGISTER_P (src) || GP_REG_P (REGNO (src))));
+}
+
+/* Matches an li instruction:
+     (set (reg rd) (const_int imm12)).  */
+
+static bool
+riscv_insn_is_li_p (rtx_insn *insn)
+{
+  rtx src;
+  return (riscv_insn_is_gpr_move_p (insn, &src)
+	  && get_attr_move_type (insn) == MOVE_TYPE_CONST
+	  && CONST_INT_P (src)
+	  /* Distinguish an ADDI-based LI from other single-insn constants.  */
+	  && SMALL_OPERAND (INTVAL (src)));
+}
+
+/* Matches an mv or li instruction:
+     (set (reg rd) (reg rs1))
+   or:
+     (set (reg rd) (const_int imm12)).  */
+
+static bool
+riscv_insn_is_mv_li_p (rtx_insn *insn)
+{
+  return riscv_insn_is_mv_p (insn) || riscv_insn_is_li_p (insn);
 }
 
 /* Matches an addi-type instruction:
@@ -763,14 +794,19 @@ riscv_set_is_shift_type_p (rtx set, rtx_code code, bool *word_p,
   return false;
 }
 
-/* Match a left-shift/right-shift fusion pair.  ALLOW_WORD_P accepts the
-   equivalent RV64 word forms and requires both instructions to have the same
-   wordness.  ALLOW_ARITHMETIC_P accepts an arithmetic right shift.  */
+/* Match a left-shift/right-shift fusion pair.  RIGHT_CODE is the right
+   shift that CURR must perform: LSHIFTRT (srli) or ASHIFTRT (srai).
+   ALLOW_WORD_P accepts the equivalent RV64 word forms and requires both
+   instructions to have the same wordness; it is only supported for
+   LSHIFTRT.  */
 
 static bool
 riscv_fuse_shift_pair_p (rtx_insn *prev, rtx_insn *curr,
-			 bool allow_word_p, bool allow_arithmetic_p)
+			 bool allow_word_p, rtx_code right_code)
 {
+  gcc_checking_assert (right_code == LSHIFTRT
+		       || (right_code == ASHIFTRT && !allow_word_p));
+
   rtx prev_set, curr_set;
   if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set)
       || get_attr_type (prev) != TYPE_SHIFT
@@ -783,13 +819,14 @@ riscv_fuse_shift_pair_p (rtx_insn *prev, rtx_insn *curr,
     = (allow_word_p
 	? riscv_set_is_shift_type_p (prev_set, ASHIFT, &prev_word_p)
 	: riscv_set_is_slli_p (prev_set));
-  bool curr_match_p
-    = (allow_word_p
-	? riscv_set_is_shift_type_p (curr_set, LSHIFTRT, &curr_word_p)
-	: riscv_set_is_srli_p (curr_set));
-
-  if (!curr_match_p && allow_arithmetic_p)
+  bool curr_match_p;
+  if (right_code == ASHIFTRT)
     curr_match_p = riscv_set_is_srai_p (curr_set);
+  else if (allow_word_p)
+    curr_match_p = riscv_set_is_shift_type_p (curr_set, LSHIFTRT,
+					       &curr_word_p);
+  else
+    curr_match_p = riscv_set_is_srli_p (curr_set);
 
   if (!prev_match_p
       || !curr_match_p
@@ -1029,7 +1066,12 @@ static const struct riscv_fusion_mem_rule riscv_fusion_mem_rules[] =
     true, false, RISCV_FUSION_DEC, 1 },
   /* Allow 1-, 2-, 4- and 8-byte stores.  */
   { RISCV_FUSE_ALIGNED_STD, (1U << 1) | (1U << 2) | (1U << 4) | (1U << 8),
-    SCHED_FUSION_ST, false, true, RISCV_FUSION_ANY, 2 }
+    SCHED_FUSION_ST, false, true, RISCV_FUSION_ANY, 2 },
+  /* Allow 1- and 2-byte loads with either extension, in either order.  */
+  { RISCV_FUSE_SUBWORD_LD_PAIR, (1U << 1) | (1U << 2),
+    SCHED_FUSION_LD | SCHED_FUSION_LD_SIGN_EXTEND
+    | SCHED_FUSION_LD_ZERO_EXTEND,
+    false, false, RISCV_FUSION_ANY, 1 }
 };
 
 /* Return true if MEM has a form, mode and register file accepted by RULE.
@@ -1675,24 +1717,34 @@ riscv_fuse_fldfst_pair_dec (rtx_insn *prev, rtx_insn *curr)
   return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_FLDFST_PAIR_DEC);
 }
 
-/* Check for RISCV_FUSE_BFEXT fusion.
+/* Check for RISCV_FUSE_BFEXT_SRLI fusion (unsigned bitfield extract).
    prev (slli) == (set (reg rd1)
 		       (ashift (reg rs1) (const_int shamt1)))
-   curr (one of the following):
-     (srli) == (set (reg rd2)
-		    (lshiftrt (reg rd1)
-			      (const_int shamt2)))
-     (srai) == (set (reg rd2)
-		    (ashiftrt (reg rd1)
-			      (const_int shamt2)))
+   curr (srli) == (set (reg rd2)
+		       (lshiftrt (reg rd1) (const_int shamt2)))
 
    Constraints:
      rd1 == rd2.  */
 
 static bool
-riscv_fuse_bfext (rtx_insn *prev, rtx_insn *curr)
+riscv_fuse_bfext_srli (rtx_insn *prev, rtx_insn *curr)
 {
-  return riscv_fuse_shift_pair_p (prev, curr, false, true);
+  return riscv_fuse_shift_pair_p (prev, curr, false, LSHIFTRT);
+}
+
+/* Check for RISCV_FUSE_BFEXT_SRAI fusion (signed bitfield extract).
+   prev (slli) == (set (reg rd1)
+		       (ashift (reg rs1) (const_int shamt1)))
+   curr (srai) == (set (reg rd2)
+		       (ashiftrt (reg rd1) (const_int shamt2)))
+
+   Constraints:
+     rd1 == rd2.  */
+
+static bool
+riscv_fuse_bfext_srai (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_fuse_shift_pair_p (prev, curr, false, ASHIFTRT);
 }
 
 /* Check for RISCV_FUSE_SLLI_SRLI fusion.
@@ -1708,7 +1760,7 @@ riscv_fuse_bfext (rtx_insn *prev, rtx_insn *curr)
 static bool
 riscv_fuse_slli_srli (rtx_insn *prev, rtx_insn *curr)
 {
-  return riscv_fuse_shift_pair_p (prev, curr, true, false);
+  return riscv_fuse_shift_pair_p (prev, curr, true, LSHIFTRT);
 }
 
 /* Check for RISCV_FUSE_SRLI_ADD fusion.
@@ -1970,6 +2022,293 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
   return false;
 }
 
+/* Check for RISCV_FUSE_MULT_ADD fusion.
+   On RV32:
+   prev (mul) == (set (reg rD) (mult:SI (reg:SI rS1) (reg:SI rS2)))
+   curr (add) == (set (reg rD) (plus:SI (reg:SI rD) (reg:SI rS3)))
+
+   Matches mulw+addw for RV64, not mul+add:
+   prev (mul) == (set (reg:DI rD) (sign_extend:DI (mult:SI ...)))
+   curr (add) == (set (reg:DI rD) (sign_extend:DI (plus:SI ...)))  */
+
+static bool
+riscv_fuse_mult_add (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set, curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set))
+    return false;
+
+  rtx prev_src = SET_SRC (prev_set);
+  rtx curr_src = SET_SRC (curr_set);
+  rtx word_src;
+  if (riscv_set_extract_word_binary_p (prev_set, MULT, &word_src))
+    prev_src = word_src;
+  if (riscv_set_extract_word_binary_p (curr_set, PLUS, &word_src))
+    curr_src = word_src;
+
+  if (GET_CODE (prev_src) != MULT || GET_MODE (prev_src) != SImode
+      || GET_CODE (curr_src) != PLUS || GET_MODE (curr_src) != SImode)
+    return false;
+
+  if (!riscv_fuse_same_dest_p (prev_set, curr_set))
+    return false;
+
+  return riscv_fuse_same_reg_p (XEXP (curr_src, 0), SET_DEST (prev_set));
+}
+
+/* Check for RISCV_FUSE_LI_BRANCH fusion.
+   prev (li)     == (set (reg rD) (const_int imm12))
+   curr (branch) == (set (pc) (if_then_else (cond (reg rS1) (reg rS2))
+					     (label_ref) (pc)))
+
+   Constraints:
+     rD == rS1 or rD == rS2.  */
+
+static bool
+riscv_fuse_li_branch (rtx_insn *prev, rtx_insn *curr)
+{
+  /* riscv_fuse_sets_p rejects conditional jumps, so do not use it here.  */
+  if (!riscv_insn_is_li_p (prev) || !any_condjump_p (curr))
+    return false;
+
+  rtx dest = SET_DEST (single_set (prev));
+  rtx cond = XEXP (SET_SRC (pc_set (curr)), 0);
+  return (riscv_fuse_same_reg_p (XEXP (cond, 0), dest)
+	  || riscv_fuse_same_reg_p (XEXP (cond, 1), dest));
+}
+
+/* Check for RISCV_FUSE_LI_STORE fusion.
+   prev (li) == (set (reg:DI rT) (const_int imm12))
+   curr (st) == (set (mem:DI (plus:DI (reg:DI rB) (const_int))) (reg:DI rT))  */
+
+static bool
+riscv_fuse_li_store (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, NULL))
+    return false;
+
+  struct riscv_fusion_mem_info mem;
+  if (riscv_insn_is_li_p (prev)
+      && riscv_fuse_mem_p (curr, &mem)
+      && mem.type == SCHED_FUSION_ST
+      && !mem.fp_p
+      && riscv_fuse_same_reg_p (mem.reg, SET_DEST (prev_set)))
+    return true;
+
+  return false;
+}
+
+/* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
+   an integer store.  */
+
+static bool
+riscv_lui_st_pair_p (rtx_insn *lui, rtx_insn *store, rtx lui_set)
+{
+  struct riscv_fusion_mem_info mem;
+  if (riscv_regno (SET_DEST (lui_set)) == INVALID_REGNUM
+      || !riscv_fuse_mem_p (store, &mem)
+      || mem.type != SCHED_FUSION_ST
+      || mem.fp_p)
+    return false;
+
+  rtx src = SET_SRC (lui_set);
+  return ((get_attr_type (lui) == TYPE_MOVE && GET_CODE (src) == HIGH)
+	  || (CONST_INT_P (src)
+	      && LUI_NONZERO_OPERAND (INTVAL (src))));
+}
+
+/* Check for RISCV_FUSE_LUI_ST fusion.
+   prev (lui) == (set (reg:DI rD) (const_int UPPER_IMM_20))
+   curr (st)  == (set (mem:DI (plus:DI (reg:DI rX) (const_int))) (reg:DI rS))
+   OR (reversed)
+   prev (st)  == (set (mem:DI (plus:DI (reg:DI rX) (const_int))) (reg:DI rS))
+   curr (lui) == (set (reg:DI rD) (const_int UPPER_IMM_20))  */
+
+static bool
+riscv_fuse_lui_st (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx prev_set, curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, &prev_set, &curr_set))
+    return false;
+
+  return (riscv_lui_st_pair_p (prev, curr, prev_set)
+	  || riscv_lui_st_pair_p (curr, prev, curr_set));
+}
+
+/* Return true if LUI is a lui and LOAD an integer load that can form a
+   RISCV_FUSE_LUI_LD_REV pair:
+     lui  == (set (reg rd1) (const_int imm20))
+	     or (set (reg rd1) (high symbol))
+     load == (set (reg rd2) (mem ...))
+	     or (set (reg rd2) (any_extend (mem ...)))
+
+   Constraints:
+     rd1 != rd2
+     imm20 != 0 for the constant form.
+   Unlike RISCV_FUSE_LUI_LD, the load need not use rd1 as its address.  */
+
+static bool
+riscv_fuse_lui_ld_independent_p (rtx_insn *lui, rtx_insn *load)
+{
+  rtx lui_set;
+  if (!riscv_fuse_sets_p (lui, load, &lui_set, NULL))
+    return false;
+
+  struct riscv_fusion_mem_info mem;
+  if (!riscv_fuse_mem_p (load, &mem)
+      || mem.type == SCHED_FUSION_ST
+      || mem.fp_p
+      || riscv_fuse_same_reg_p (SET_DEST (lui_set), mem.reg))
+    return false;
+
+  rtx src = SET_SRC (lui_set);
+  return (GET_CODE (src) == HIGH
+	  || (CONST_INT_P (src)
+	      && LUI_NONZERO_OPERAND (INTVAL (src))));
+}
+
+/* Check for RISCV_FUSE_LUI_LD_REV fusion: an independent lui and load,
+   in either order.  */
+
+static bool
+riscv_fuse_lui_ld_reversible (rtx_insn *prev, rtx_insn *curr)
+{
+  return (riscv_fuse_lui_ld_independent_p (prev, curr)
+	  || riscv_fuse_lui_ld_independent_p (curr, prev));
+}
+
+/* Check for RISCV_FUSE_SUBWORD_LD_PAIR fusion.
+   prev (lb/lbu/lh/lhu) == (set (reg rd1) (any_extend (mem (rs1, offset1))))
+   curr (lb/lbu/lh/lhu) == (set (reg rd2) (any_extend (mem (rs1, offset2))))
+
+   Constraints:
+     access size is 1 or 2 bytes, and the same for both loads
+     |offset2 - offset1| equals the access size
+     rd1 != rd2 and rd1 != rs1.
+
+   This complements RISCV_FUSE_LDST_PAIR_INC/DEC, which only cover
+   4- and 8-byte accesses.  */
+
+static bool
+riscv_fuse_subword_ld_pair (rtx_insn *prev, rtx_insn *curr)
+{
+  return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_SUBWORD_LD_PAIR);
+}
+
+/* Return true if PREV, an integer load or store, and CURR, a single-cycle
+   integer ALU instruction, form one half of a RISCV_FUSE_LS_UPDATE pair:
+     prev (load)  == (set (reg rd1) (mem (rb, offset)))
+		     or (set (reg rd1) (any_extend (mem (rb, offset))))
+     prev (store) == (set (mem (rb, offset)) (reg rs))
+     curr (op)    == (set (reg rd2) (op (reg rb) ...))
+     curr (mv)    == (set (reg rd2) (reg rb))
+
+   Constraints:
+     the first register source of CURR is the base register rb
+     the source of CURR is not a constant
+     for a load, rd1 != rb, rd1 != rd2 and CURR does not read rd1
+     for a store, a second register source of CURR, if any, is rs.  */
+
+static bool
+riscv_ls_update_pair_p (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, NULL, &curr_set))
+    return false;
+
+  enum attr_type c_type = get_attr_type (curr);
+  if (!(c_type == TYPE_ARITH
+	|| c_type == TYPE_LOGICAL
+	|| c_type == TYPE_SHIFT
+	|| c_type == TYPE_SLT
+	|| c_type == TYPE_BITMANIP
+	|| c_type == TYPE_MIN
+	|| c_type == TYPE_MAX
+	|| c_type == TYPE_MINU
+	|| c_type == TYPE_MAXU
+	|| c_type == TYPE_CLZ
+	|| c_type == TYPE_CTZ
+	|| c_type == TYPE_MOVE))
+    return false;
+
+  rtx c_src = SET_SRC (curr_set);
+  if (CONSTANT_P (c_src))
+    return false;
+
+  unsigned int c_rs1 = INVALID_REGNUM;
+  unsigned int c_rs2 = INVALID_REGNUM;
+
+  if (REG_P (c_src) || SUBREG_P (c_src))
+    c_rs1 = riscv_regno (c_src);
+  else
+    {
+      rtx op = c_src;
+      if (GET_CODE (op) == NOT && BINARY_P (XEXP (op, 0)))
+	op = XEXP (op, 0);
+
+      const char *fmt = GET_RTX_FORMAT (GET_CODE (op));
+      for (int i = 0; i < GET_RTX_LENGTH (GET_CODE (op)); i++)
+	{
+	  if (fmt[i] != 'e')
+	    continue;
+
+	  rtx x = XEXP (op, i);
+	  if (GET_CODE (x) == NOT)
+	    x = XEXP (x, 0);
+	  unsigned int regno = riscv_regno (x);
+	  if (regno == INVALID_REGNUM)
+	    continue;
+
+	  if (c_rs1 == INVALID_REGNUM)
+	    c_rs1 = regno;
+	  else
+	    {
+	      c_rs2 = regno;
+	      break;
+	    }
+	}
+    }
+
+  if (c_rs1 == INVALID_REGNUM)
+    return false;
+
+  struct riscv_fusion_mem_info mem;
+  if (!riscv_fuse_mem_p (prev, &mem) || mem.fp_p)
+    return false;
+
+  unsigned int base_regno = riscv_regno (mem.addr.reg);
+  if (base_regno != c_rs1)
+    return false;
+
+  if (mem.type != SCHED_FUSION_ST)
+    {
+      unsigned int p_rd = riscv_regno (mem.reg);
+      unsigned int c_rd = riscv_regno (SET_DEST (curr_set));
+      return (p_rd != INVALID_REGNUM
+	      && c_rd != INVALID_REGNUM
+	      && p_rd != base_regno
+	      && p_rd != c_rd
+	      && !reg_overlap_mentioned_p (mem.reg, c_src));
+    }
+
+  if (c_rs2 == INVALID_REGNUM)
+    return true;
+
+  return riscv_regno (mem.reg) == c_rs2;
+}
+
+/* Check for RISCV_FUSE_LS_UPDATE fusion: an integer load or store and an
+   integer ALU instruction that reads the base register of the access, in
+   either order.  See riscv_ls_update_pair_p for the exact constraints.  */
+
+static bool
+riscv_fuse_ls_update (rtx_insn *prev, rtx_insn *curr)
+{
+  return (riscv_ls_update_pair_p (prev, curr)
+	  || riscv_ls_update_pair_p (curr, prev));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2031,8 +2370,10 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_fldfst_pair_inc, "RISCV_FUSE_FLDFST_PAIR_INC" },
   { RISCV_FUSE_FLDFST_PAIR_DEC,
     riscv_fuse_fldfst_pair_dec, "RISCV_FUSE_FLDFST_PAIR_DEC" },
-  { RISCV_FUSE_BFEXT,
-    riscv_fuse_bfext, "RISCV_FUSE_BFEXT" },
+  { RISCV_FUSE_BFEXT_SRLI,
+    riscv_fuse_bfext_srli, "RISCV_FUSE_BFEXT_SRLI" },
+  { RISCV_FUSE_BFEXT_SRAI,
+    riscv_fuse_bfext_srai, "RISCV_FUSE_BFEXT_SRAI" },
   { RISCV_FUSE_SLLI_SRLI,
     riscv_fuse_slli_srli, "RISCV_FUSE_SLLI_SRLI" },
   { RISCV_FUSE_SRLI_ADD,
@@ -2047,6 +2388,20 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_andi_add, "RISCV_FUSE_ANDI_ADD" },
   { RISCV_FUSE_LOGIC_LOGIC,
     riscv_fuse_logic_logic, "RISCV_FUSE_LOGIC_LOGIC" },
+  { RISCV_FUSE_MULT_ADD,
+    riscv_fuse_mult_add, "RISCV_FUSE_MULT_ADD" },
+  { RISCV_FUSE_LI_BRANCH,
+    riscv_fuse_li_branch, "RISCV_FUSE_LI_BRANCH" },
+  { RISCV_FUSE_LI_STORE,
+    riscv_fuse_li_store, "RISCV_FUSE_LI_STORE" },
+  { RISCV_FUSE_LUI_ST,
+    riscv_fuse_lui_st, "RISCV_FUSE_LUI_ST" },
+  { RISCV_FUSE_LUI_LD_REV,
+    riscv_fuse_lui_ld_reversible, "RISCV_FUSE_LUI_LD_REV" },
+  { RISCV_FUSE_SUBWORD_LD_PAIR,
+    riscv_fuse_subword_ld_pair, "RISCV_FUSE_SUBWORD_LD_PAIR" },
+  { RISCV_FUSE_LS_UPDATE,
+    riscv_fuse_ls_update, "RISCV_FUSE_LS_UPDATE" },
 };
 
 /* Return the name of fusion operation OP.  */
