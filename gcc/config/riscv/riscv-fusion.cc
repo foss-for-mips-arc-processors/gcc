@@ -1970,6 +1970,82 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
   return false;
 }
 
+/* Check if insn matches multiply-high pattern.
+   In that case return the operands.  */
+
+static bool
+riscv_mulh_operands_p (rtx_insn *insn, rtx *op0, rtx *op1, rtx *dest)
+{
+  bool swap_p;
+
+  switch (recog_memoized (insn))
+    {
+    case CODE_FOR_smuldi3_highpart:
+    case CODE_FOR_umuldi3_highpart:
+    case CODE_FOR_smulsi3_highpart:
+    case CODE_FOR_umulsi3_highpart:
+      swap_p = false;
+      break;
+    /* The mulhsu template emits its sources as %2,%1.  */
+    case CODE_FOR_usmuldi3_highpart:
+    case CODE_FOR_usmulsi3_highpart:
+      swap_p = true;
+      break;
+    default:
+      return false;
+    }
+
+  extract_insn_cached (insn);
+  *dest = recog_data.operand[0];
+  *op0 = recog_data.operand[swap_p ? 2 : 1];
+  *op1 = recog_data.operand[swap_p ? 1 : 2];
+  return riscv_regno (*dest) != INVALID_REGNUM;
+}
+
+/* Check for RISCV_FUSE_BONDED_MUL fusion.
+   prev (mulh/mulhu/mulhsu) and curr (mul) of the same inputs, with the
+   high-part destination distinct from both inputs.  */
+
+static bool
+riscv_fuse_bonded_mul (rtx_insn *prev, rtx_insn *curr)
+{
+  rtx curr_set;
+  if (!riscv_fuse_sets_p (prev, curr, NULL, &curr_set)
+      || GET_CODE (SET_SRC (curr_set)) != MULT
+      || GET_MODE (SET_SRC (curr_set)) != word_mode)
+    return false;
+
+  /* Bond mul hi part and mul low part pair:
+     prev: (set rd_hi (mulh(u/s) rs1 rs2))
+     curr: (set rd_lo (mul rs1 rs2))
+     where rd_hi != rs1 && rd_hi != rs2.  */
+  rtx prev_op0, prev_op1, prev_dest;
+  if (!riscv_mulh_operands_p (prev, &prev_op0, &prev_op1, &prev_dest))
+    return false;
+
+  rtx curr_src = SET_SRC (curr_set);
+  rtx curr_op0 = XEXP (curr_src, 0);
+  rtx curr_op1 = XEXP (curr_src, 1);
+  return (riscv_fuse_same_reg_p (prev_op0, curr_op0)
+	  && riscv_fuse_same_reg_p (prev_op1, curr_op1)
+	  && !riscv_fuse_same_reg_p (prev_dest, prev_op0)
+	  && !riscv_fuse_same_reg_p (prev_dest, prev_op1));
+}
+
+/* Return true if PRODUCER is the low part of a bonded mul fusion.  */
+
+bool
+riscv_bonded_mul_lowpart_p (rtx_insn *producer)
+{
+  /* If the pair is in a sched group, it should stay together.  */
+  if (!SCHED_GROUP_P (producer))
+    return false;
+
+  rtx_insn *prev_insn = prev_nonnote_nondebug_insn_bb (producer);
+
+  return (prev_insn && riscv_fuse_bonded_mul (prev_insn, producer));
+}
+
 /* Type for a fusion checker function.  Takes the two candidate insns
    and returns true if they should be fused.  */
 
@@ -2047,6 +2123,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_andi_add, "RISCV_FUSE_ANDI_ADD" },
   { RISCV_FUSE_LOGIC_LOGIC,
     riscv_fuse_logic_logic, "RISCV_FUSE_LOGIC_LOGIC" },
+  { RISCV_FUSE_BONDED_MUL,
+    riscv_fuse_bonded_mul, "RISCV_FUSE_BONDED_MUL" },
 };
 
 /* Return the name of fusion operation OP.  */
