@@ -920,7 +920,7 @@ extern rtx riscv_output_asinf_hz (rtx dest, rtx src);
 /* Routines implemented in arcv.cc.  */
 extern int arcv_sched_reorder2 (rtx_insn **, int *);
 extern int arcv_sched_adjust_priority (rtx_insn *, int);
-extern int arcv_sched_adjust_cost (rtx_insn *, int, int);
+extern int arcv_sched_adjust_cost (rtx_insn *, int, rtx_insn *, int);
 extern bool arcv_can_issue_more_p (int, int, rtx_insn *);
 extern int arcv_sched_variable_issue (rtx_insn *, int);
 

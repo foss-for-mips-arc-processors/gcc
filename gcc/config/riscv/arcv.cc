@@ -698,11 +698,34 @@ arcv_sched_adjust_priority (rtx_insn *insn, int priority)
   return priority;
 }
 
+/* Return the multiply of the fused mul+add group whose add is DEP_INSN if
+   DEP_TYPE is a true dependence, otherwise NULL.  */
+
+static rtx_insn *
+arcv_fused_mult_add_producer (int dep_type, rtx_insn *dep_insn)
+{
+  if (dep_type != REG_DEP_TRUE || !SCHED_GROUP_P (dep_insn))
+    return NULL;
+
+  rtx_insn *mul = prev_nonnote_nondebug_insn_bb (dep_insn);
+  if (!mul
+      || riscv_get_fusion_pair_type (mul, dep_insn) != RISCV_FUSE_MULT_ADD)
+    return NULL;
+
+  return mul;
+}
+
 /* Adjust scheduling cost for ARCV fusion.  */
 
 int
-arcv_sched_adjust_cost (rtx_insn *insn, int dep_type, int cost)
+arcv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn,
+			int cost)
 {
+  /* The result of a fused mul+add is available with the latency of the
+     multiply.  */
+  if (rtx_insn *mul = arcv_fused_mult_add_producer (dep_type, dep_insn))
+    return insn_latency (mul, insn);
+
   if (dep_type == REG_DEP_ANTI && !SCHED_GROUP_P (insn))
     return cost + 1;
 
