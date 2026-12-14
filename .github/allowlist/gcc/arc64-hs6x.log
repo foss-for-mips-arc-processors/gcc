@@ -23,7 +23,6 @@ FAIL: g++.dg/reflect/reflect_constant_array2.C
 FAIL: g++.dg/reflect/reflect_constant_string2.C
 FAIL: g++.dg/reflect/splicing-base4.C
 FAIL: g++.dg/torture/musttail1.C
-FAIL: gcc.c-torture/execute/pr64006.c
 FAIL: gcc.dg/c23-stdarg-6.c
 FAIL: gcc.dg/c23-stdarg-8.c
 FAIL: gcc.dg/c23-stdarg-9.c
