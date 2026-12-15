@@ -1,5 +1,5 @@
 /* { dg-do compile } */
-/* { dg-options "-march=rv32gcv -mabi=ilp32d -O3" } */
+/* { dg-options "-march=rv32gcv -mabi=ilp32d -O3 -mtune=rocket" } */
 #include "riscv_vector.h"
 
 void f1 (void * in, void *out, int32_t x)
