@@ -327,13 +327,6 @@ struct fuse
   }
 };
 
-/* The autoprefetcher model, see the autoprefetcher_model parameter.  */
-enum class autoprefetcher
-{
-  off,
-  weak
-};
-
 #define RISCV_TUNE_PARAM(NAME, TYPE, DEFAULT)			\
   struct NAME							\
   {								\
@@ -360,20 +353,6 @@ struct riscv_tune_param
   unsigned short branch_cost;
   unsigned short memory_cost;
   unsigned short fmv_cost;
-<<<<<<< HEAD
-  bool slow_unaligned_access;
-  bool vector_unaligned_access;
-  bool use_divmod_expansion;
-  bool overlap_op_by_pieces;
-  bool use_zero_stride_load;
-  bool speculative_sched_vsetvl;
-  unsigned HOST_WIDE_INT fusible_ops;
-  const struct cpu_vector_cost *vec_costs;
-  const char *function_align;
-  const char *jump_align;
-  const char *loop_align;
-  bool prefer_agnostic;
-=======
   riscv_tune::features tune_features;
   unsigned HOST_WIDE_INT fusible_ops = RISCV_FUSE_NOTHING;
 #define RISCV_TUNE_PARAM(NAME, TYPE, DEFAULT) TYPE NAME = DEFAULT;
@@ -424,7 +403,6 @@ private:
 #define RISCV_TUNE_PARAM(NAME, TYPE, DEFAULT)			\
   constexpr void apply (riscv_tune::NAME o) { NAME = o.value; }
 #include "riscv-cores.def"
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 
@@ -601,22 +579,8 @@ static constexpr struct riscv_tune_param generic_tune_info = {
   4,						/* branch_cost */
   5,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::use_zero_stride_load}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for rocket.  */
@@ -630,23 +594,8 @@ static constexpr struct riscv_tune_param rocket_tune_info = {
   3,						/* branch_cost */
   5,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
 			 feature::use_zero_stride_load}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Sifive 7 Series.  */
@@ -660,23 +609,8 @@ static constexpr struct riscv_tune_param sifive_7_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
 			 feature::use_zero_stride_load}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Sifive p400 Series.  */
@@ -690,26 +624,11 @@ static constexpr struct riscv_tune_param sifive_p400_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-<<<<<<< HEAD
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,  /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({RISCV_FUSE_LUI_ADDI, RISCV_FUSE_AUIPC_ADDI}),
   riscv_tune::vec_costs (&generic_vector_cost),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Sifive p600 Series.  */
@@ -723,64 +642,13 @@ static constexpr struct riscv_tune_param sifive_p600_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-<<<<<<< HEAD
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,  /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-};
-
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({RISCV_FUSE_LUI_ADDI, RISCV_FUSE_AUIPC_ADDI}),
   riscv_tune::vec_costs (&generic_vector_cost),
 };
 
-/* Costs to use when optimizing for SiFive P550.  */
-static constexpr struct riscv_tune_param sifive_p550_tune_info = {
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_add */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_mul */
-  {COSTS_N_INSNS (19), COSTS_N_INSNS (33)},	/* fp_div */
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* int_mul */
-  {COSTS_N_INSNS (20), COSTS_N_INSNS (35)},	/* int_div */
-  3,						/* issue_rate */
-  4,						/* branch_cost */
-  3,						/* memory_cost */
-  4,						/* fmv_cost */
-  riscv_tune::features ({feature::has_ras,
-			 feature::use_zero_stride_load}),
-  riscv_tune::fuse ({RISCV_FUSE_LUI_ADDI, RISCV_FUSE_AUIPC_ADDI}),
-};
-
-/* Costs to use when optimizing for SiFive P870-D.  */
-static constexpr struct riscv_tune_param sifive_p870_tune_info = {
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_mul */
-  {COSTS_N_INSNS (6), COSTS_N_INSNS (11)},	/* fp_div */
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* int_mul */
-  {COSTS_N_INSNS (20), COSTS_N_INSNS (35)},	/* int_div */
-  6,						/* issue_rate */
-  4,						/* branch_cost */
-  3,						/* memory_cost */
-  4,						/* fmv_cost */
-  riscv_tune::features ({feature::overlap_op_by_pieces,
-			 feature::use_zero_stride_load,
-			 feature::prefer_agnostic}),
-  riscv_tune::fuse ({RISCV_FUSE_LUI_ADDI, RISCV_FUSE_AUIPC_ADDI}),
-  riscv_tune::vec_costs (&generic_vector_cost),
-};
-
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 /* Costs to use when optimizing for T-HEAD c906.  */
 static constexpr struct riscv_tune_param thead_c906_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)}, /* fp_add */
@@ -792,23 +660,7 @@ static constexpr struct riscv_tune_param thead_c906_tune_info = {
   3,            /* branch_cost */
   5,            /* memory_cost */
   8,		/* fmv_cost */
-<<<<<<< HEAD
-  false,            /* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,	/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
-			 feature::use_zero_stride_load}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
+  riscv_tune::features ({feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for xiangshan nanhu.  */
@@ -822,25 +674,10 @@ static constexpr struct riscv_tune_param xiangshan_nanhu_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   3,						/* fmv_cost */
-<<<<<<< HEAD
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_ZEXTW | RISCV_FUSE_ZEXTH,          /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({RISCV_FUSE_ZEXTW, RISCV_FUSE_ZEXTH}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for a generic ooo profile.  */
@@ -854,30 +691,11 @@ static constexpr struct riscv_tune_param generic_ooo_tune_info = {
   3,						/* branch_cost */
   4,						/* memory_cost */
   4,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  true,						/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::vector_unaligned_access,
 			 feature::overlap_op_by_pieces,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::vec_costs (&generic_vector_cost),
-  riscv_tune::int_reassoc_width (2),
-  riscv_tune::fp_reassoc_width (2),
-  riscv_tune::scalar_units (4),
-  riscv_tune::vector_units (2),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 static const common_vector_cost xt_c9501_vls_vector_cost = {
@@ -937,31 +755,7 @@ static constexpr struct riscv_tune_param xt_c9501_tune_info = {
   2,						/* branch_cost */
   5,						/* memory_cost */
   2,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI
-  | RISCV_FUSE_SUB_SEQZ
-  | RISCV_FUSE_ADD_ANDI
-  | RISCV_FUSE_LDINDEXED | RISCV_FUSE_ADD_ST
-  | RISCV_FUSE_ANDI_ADD | RISCV_FUSE_LOGIC_LOGIC
-  | RISCV_FUSE_SLLI_SRLI | RISCV_FUSE_SRLI_ADD
-  | RISCV_FUSE_LDPREINCREMENT | RISCV_FUSE_PREINDEX_ST
-  | RISCV_FUSE_POSTINDEX_LD | RISCV_FUSE_POSTINDEX_ST
-  | RISCV_FUSE_LDST_PAIR_INC
-  | RISCV_FUSE_LDST_PAIR_DEC,			/* fusible_ops */
-  &xt_c9501_vector_cost,			/* vector cost */
-  "32",						/* function_align */
-  "8",						/* jump_align */
-  "16",						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
   riscv_tune::features ({feature::use_divmod_expansion,
-			 feature::has_ras,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({RISCV_FUSE_LUI_ADDI, RISCV_FUSE_AUIPC_ADDI,
@@ -976,12 +770,6 @@ static constexpr struct riscv_tune_param xt_c9501_tune_info = {
   riscv_tune::function_align ("32"),
   riscv_tune::jump_align ("8"),
   riscv_tune::loop_align ("16"),
-  riscv_tune::case_values_threshold (11),
-  riscv_tune::int_reassoc_width (3),
-  riscv_tune::fp_reassoc_width (2),
-  riscv_tune::small_loop_unroll_factor (8),
-  riscv_tune::autoprefetcher_model (riscv_tune::autoprefetcher::weak),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Tenstorrent Ascalon 8 wide.  */
@@ -995,26 +783,12 @@ static constexpr struct riscv_tune_param tt_ascalon_d8_tune_info = {
   4,						/* branch_cost */
   4,						/* memory_cost */
   4,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  true,						/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::use_divmod_expansion,
+  riscv_tune::features ({feature::vector_unaligned_access,
+			 feature::use_divmod_expansion,
 			 feature::overlap_op_by_pieces,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::vec_costs (&generic_vector_cost),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for size.  */
@@ -1028,22 +802,7 @@ static constexpr struct riscv_tune_param optimize_size_tune_info = {
   1,						/* branch_cost */
   2,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
-=======
   riscv_tune::features ({feature::use_zero_stride_load}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for MIPS P8700 */
@@ -1057,29 +816,14 @@ static constexpr struct riscv_tune_param mips_p8700_tune_info = {
   8,            /* branch_cost */
   4,            /* memory_cost */
   8,            /* fmv_cost */
-<<<<<<< HEAD
-  true,         /* slow_unaligned_access */
-  false,        /* vector_unaligned_access */
-  true,         /* use_divmod_expansion */
-  false,        /* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,         /* vector cost */
-  NULL,         /* function_align */
-  NULL,         /* jump_align */
-  NULL,		/* loop_align.  */
-  true,		/* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::use_divmod_expansion,
-			 feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_divmod_expansion,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for MIPS m8500.  */
-static const struct riscv_tune_param mips_m8500_tune_info = {
+static constexpr struct riscv_tune_param mips_m8500_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (8)},	/* fp_add.  */
   {COSTS_N_INSNS (3), COSTS_N_INSNS (6)},	/* fp_mul.  */
   {COSTS_N_INSNS (13), COSTS_N_INSNS (26)},	/* fp_div.  */
@@ -1089,18 +833,9 @@ static const struct riscv_tune_param mips_m8500_tune_info = {
   6,						/* branch_cost.  */
   4,						/* memory_cost.  */
   8,						/* fmv_cost.  */
-  true,						/* slow_unaligned_access.  */
-  false,					/* vector_unaligned_access.  */
-  false,					/* use_divmod_expansion.  */
-  false,					/* overlap_op_by_pieces.  */
-  true,						/* use_zero_stride_load.  */
-  false,					/* speculative_sched_vsetvl.  */
-  RISCV_FUSE_NOTHING,		/* fusible_ops.  */
-  NULL,						/* vector cost.  */
-  NULL,						/* function_align.  */
-  NULL,						/* jump_align.  */
-  NULL,						/* loop_align.  */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for MIPS i8500.  */
@@ -1114,24 +849,9 @@ static constexpr struct riscv_tune_param mips_i8500_tune_info = {
   6,      /* branch_cost.  */
   4,      /* memory_cost.  */
   8,      /* fmv_cost.  */
-<<<<<<< HEAD
-  true,     /* slow_unaligned_access.  */
-  false,    /* vector_unaligned_access.  */
-  false,    /* use_divmod_expansion.  */
-  false,    /* overlap_op_by_pieces.  */
-  true,     /* use_zero_stride_load.  */
-  false,    /* speculative_sched_vsetvl.  */
-  RISCV_FUSE_NOTHING,   /* fusible_ops.  */
-  NULL,     /* vector cost.  */
-  NULL,     /* function_align.  */
-  NULL,     /* jump_align.  */
-  NULL,     /* loop_align.  */
-  true,     /* prefer-agnostic.  */
-=======
-  riscv_tune::features ({feature::has_ras,
+  riscv_tune::features ({feature::slow_unaligned_access,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Andes 25 series.  */
@@ -1145,45 +865,11 @@ static constexpr struct riscv_tune_param andes_25_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align.  */
-  true,						/* prefer-agnostic.  */
-};
-
-static const struct riscv_tune_param spacemit_x60_tune_info= {
-=======
   riscv_tune::features ({feature::use_divmod_expansion,
-			 feature::has_ras,
 			 feature::prefer_agnostic}),
 };
 
-static constexpr struct riscv_tune_param xt_c908_tune_info = {
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_add */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_mul */
-  {COSTS_N_INSNS (7), COSTS_N_INSNS (7)},	/* fp_div */
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* int_mul */
-  {COSTS_N_INSNS (7), COSTS_N_INSNS (7)},	/* int_div */
-  2,						/* issue_rate */
-  3,						/* branch_cost */
-  4,						/* memory_cost */
-  3,						/* fmv_cost */
-  riscv_tune::features ({feature::has_ras,
-			 feature::overlap_op_by_pieces}),
-  riscv_tune::vec_costs (&generic_vector_cost),
-};
-
-static constexpr struct riscv_tune_param spacemit_x60_tune_info = {
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
+static constexpr struct riscv_tune_param spacemit_x60_tune_info= {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (15), COSTS_N_INSNS (22)},	/* fp_div */
@@ -1193,45 +879,10 @@ static constexpr struct riscv_tune_param spacemit_x60_tune_info = {
   3,						/* branch_cost */
   5,						/* memory_cost */
   6,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  true,						/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-};
-
-=======
   riscv_tune::features ({feature::speculative_sched_vsetvl,
 			 feature::prefer_agnostic}),
 };
 
-/* Costs to use when optimizing for Spacemit x100.  */
-static constexpr struct riscv_tune_param spacemit_x100_tune_info = {
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_add */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_mul */
-  {COSTS_N_INSNS (12), COSTS_N_INSNS (20)},	/* fp_div */
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (3)},	/* int_mul */
-  {COSTS_N_INSNS (14), COSTS_N_INSNS (22)},	/* int_div */
-  4,						/* issue_rate */
-  3,						/* branch_cost */
-  3,						/* memory_cost */
-  3,						/* fmv_cost */
-  riscv_tune::features ({feature::has_ras,
-			 feature::overlap_op_by_pieces,
-			 feature::prefer_agnostic}),
-  riscv_tune::vec_costs (&generic_vector_cost),
-  riscv_tune::case_values_threshold (11),
-};
-
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 /* Costs to use when optimizing for Andes 23 series.  */
 static constexpr struct riscv_tune_param andes_23_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},       /* fp_add */
@@ -1243,23 +894,8 @@ static constexpr struct riscv_tune_param andes_23_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
   riscv_tune::features ({feature::use_divmod_expansion,
 			 feature::prefer_agnostic}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Andes 45 series.  */
@@ -1273,28 +909,12 @@ static constexpr struct riscv_tune_param andes_45_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-=======
   riscv_tune::features ({feature::use_divmod_expansion,
-			 feature::has_ras,
 			 feature::prefer_agnostic}),
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 };
 
 /* Costs to use when optimizing for Synopsys RMX-100.  */
-static const struct riscv_tune_param arcv_rmx100_tune_info = {
+static constexpr struct riscv_tune_param arcv_rmx100_tune_info = {
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_mul */
   {COSTS_N_INSNS (17), COSTS_N_INSNS (17)},	/* fp_div */
@@ -1304,22 +924,12 @@ static const struct riscv_tune_param arcv_rmx100_tune_info = {
   4,						/* branch_cost */
   2,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Synopsys RMX-500.  */
-static const struct riscv_tune_param arcv_rmx500_tune_info = {
+static constexpr struct riscv_tune_param arcv_rmx500_tune_info = {
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -1329,18 +939,8 @@ static const struct riscv_tune_param arcv_rmx500_tune_info = {
   9,						/* branch_cost */
   2,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Synopsys RHX-100.  */
@@ -1354,45 +954,11 @@ static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
   9,					       /* branch_cost */
   2,					       /* memory_cost */
   8,					       /* fmv_cost */
-<<<<<<< HEAD
-  false,				       /* slow_unaligned_access */
-  false,				       /* vector_unaligned_access */
-  true,					       /* use_divmod_expansion */
-  false,				       /* overlap_op_by_pieces */
-  true,					       /* use_zero_stride_load */
-  false,				       /* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,			       /* fusible_ops */
-  NULL,					       /* vector cost */
-  NULL,					       /* function_align */
-  NULL,					       /* jump_align */
-  NULL,					       /* loop_align */
-  true,					       /* prefer-agnostic.  */
-};
-
-=======
   riscv_tune::features ({feature::use_divmod_expansion,
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
 };
 
-
-/* Costs to use when optimizing for Synopsys RMX-100.  */
-static constexpr struct riscv_tune_param arcv_rmx100_tune_info = {
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_mul */
-  {COSTS_N_INSNS (17), COSTS_N_INSNS (17)},	/* fp_div */
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* int_mul */
-  {COSTS_N_INSNS (17), COSTS_N_INSNS (17)},	/* int_div */
-  1,						/* issue_rate */
-  4,						/* branch_cost */
-  2,						/* memory_cost */
-  4,						/* fmv_cost */
-  riscv_tune::features ({feature::use_divmod_expansion,
-			 feature::use_zero_stride_load,
-			 feature::prefer_agnostic}),
-};
-
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
 static bool riscv_avoid_shrink_wrapping_separate ();
 static tree riscv_handle_fndecl_attribute (tree *, tree, tree, int, bool *);
 static tree riscv_handle_type_attribute (tree *, tree, tree, int, bool *);
@@ -12577,12 +12143,6 @@ riscv_override_options_internal (struct gcc_options *opts)
   const char *tune_string = get_tune_str (opts);
   cpu = riscv_parse_tune (tune_string, false);
   riscv_microarchitecture = cpu->microarchitecture;
-<<<<<<< HEAD
-=======
-  riscv_has_ras = cpu->tune_param->has_ras ();
-  if (riscv_microarchitecture == spacemit_x60)
-    opts->x_TARGET_ADJUST_LMUL_COST = 1;
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
   tune_param = opts->x_optimize_size
 		 ? &optimize_size_tune_info
 		 : cpu->tune_param;
@@ -12603,14 +12163,14 @@ riscv_override_options_internal (struct gcc_options *opts)
      for size.  For architectures that trap and emulate unaligned accesses,
      the performance cost is too great, even for -Os.  Similarly, if
      -m[no-]strict-align is left unspecified, heed -mtune's advice.  */
-  riscv_slow_unaligned_access_p = (cpu->tune_param->slow_unaligned_access
+  riscv_slow_unaligned_access_p = (cpu->tune_param->slow_unaligned_access ()
 				   || TARGET_STRICT_ALIGN);
 
   /* By default, when -mno-vector-strict-align is not specified, do not allow
      unaligned vector memory accesses except if -mtune's setting explicitly
      allows it.  */
   riscv_vector_unaligned_access_p = opts->x_rvv_vector_strict_align == 0
-    || cpu->tune_param->vector_unaligned_access;
+    || cpu->tune_param->vector_unaligned_access ();
 
   /* Make a note if user explicitly passed -mstrict-align for later
      builtin macro generation.  Can't use target_flags_explicitly since
@@ -12618,7 +12178,7 @@ riscv_override_options_internal (struct gcc_options *opts)
   riscv_user_wants_strict_align = TARGET_STRICT_ALIGN_OPTS_P (opts);
 
   if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
-      && cpu->tune_param->slow_unaligned_access)
+      && cpu->tune_param->slow_unaligned_access ())
     opts->x_target_flags |= MASK_STRICT_ALIGN;
 
   /* If the user hasn't specified a branch cost, use the processor's
@@ -12669,18 +12229,7 @@ riscv_override_options_internal (struct gcc_options *opts)
        || riscv_microarchitecture == arcv_rmx700)
       && (target_flags_explicit & MASK_ARCV_ADVANCED_FUSION) == 0)
     {
-<<<<<<< HEAD
       opts->x_target_flags |= MASK_ARCV_ADVANCED_FUSION;
-=======
-      case riscv_tune::autoprefetcher::off:
-       queue_depth = -1;
-       break;
-      case riscv_tune::autoprefetcher::weak:
-       queue_depth = 0;
-       break;
-      default:
-       gcc_unreachable ();
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
     }
   else if ((target_flags_explicit & MASK_ARCV_ADVANCED_FUSION) == 0)
     {
@@ -13403,11 +12952,7 @@ riscv_slow_unaligned_access (machine_mode mode, unsigned int)
 static bool
 riscv_overlap_op_by_pieces (void)
 {
-<<<<<<< HEAD
-  return tune_param->overlap_op_by_pieces;
-=======
-  return tune_param->overlap_op_by_pieces () && !riscv_slow_unaligned_access_p;
->>>>>>> 6a277173cee (RISC-V: Refactor riscv_tune_param initialization)
+  return tune_param->overlap_op_by_pieces ();
 }
 
 /* Implement TARGET_CAN_CHANGE_MODE_CLASS.  */
