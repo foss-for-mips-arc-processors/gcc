@@ -109,6 +109,17 @@ float test_log10(float x) {
 }
 
 /*
+**test_exp2f:
+**  ...
+**	mips\.ffexp2\.s\s+fa[0-7],fa[0-7]
+**  ...
+*/
+extern float exp2f(float x);
+float test_exp2f(float x) {
+  return exp2f(x);
+}
+
+/*
 **test_expf:
 **  ...
 **	mips\.flti\.s\s+fa[0-7],7

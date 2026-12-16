@@ -77,6 +77,15 @@ float test_log10(float x) {
 }
 
 /*
+**test_exp2f:
+**  tail\s+exp2f
+*/
+extern float exp2f(float x);
+float test_exp2f(float x) {
+  return exp2f(x);
+}
+
+/*
 **test_expf:
 **  tail\s+expf
 */
