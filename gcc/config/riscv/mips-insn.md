@@ -477,6 +477,18 @@
   [(set_attr "type" "ftrig")]
 )
 
+(define_expand "exp2sf2"
+  [(match_operand:SF 0 "register_operand")
+	 (match_operand:SF 1 "register_operand")]
+  "TARGET_XMIPSTRIG && TARGET_MIPS_EXP_TRIG_MAP
+    && flag_unsafe_math_optimizations"
+  {
+    emit_insn (gen_riscv_mips_ffexp2 (operands[0], operands[1]));
+
+    DONE;
+  }
+)
+
 (define_expand "expsf2"
   [(match_operand:SF 0 "register_operand")
 	 (match_operand:SF 1 "register_operand")]
