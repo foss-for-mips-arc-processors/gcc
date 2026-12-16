@@ -643,45 +643,7 @@ static constexpr struct riscv_tune_param sifive_p600_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-<<<<<<< HEAD
   riscv_tune::features ({feature::slow_unaligned_access,
-=======
-  riscv_tune::features ({feature::has_ras,
-			 feature::use_zero_stride_load,
-			 feature::prefer_agnostic}),
-  riscv_tune::fuse ({fusion::lui_addi, fusion::auipc_addi}),
-  riscv_tune::vec_costs (&generic_vector_cost),
-};
-
-/* Costs to use when optimizing for SiFive P550.  */
-static constexpr struct riscv_tune_param sifive_p550_tune_info = {
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_add */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_mul */
-  {COSTS_N_INSNS (19), COSTS_N_INSNS (33)},	/* fp_div */
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* int_mul */
-  {COSTS_N_INSNS (20), COSTS_N_INSNS (35)},	/* int_div */
-  3,						/* issue_rate */
-  4,						/* branch_cost */
-  3,						/* memory_cost */
-  4,						/* fmv_cost */
-  riscv_tune::features ({feature::has_ras,
-			 feature::use_zero_stride_load}),
-  riscv_tune::fuse ({fusion::lui_addi, fusion::auipc_addi}),
-};
-
-/* Costs to use when optimizing for SiFive P870-D.  */
-static constexpr struct riscv_tune_param sifive_p870_tune_info = {
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
-  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_mul */
-  {COSTS_N_INSNS (6), COSTS_N_INSNS (11)},	/* fp_div */
-  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* int_mul */
-  {COSTS_N_INSNS (20), COSTS_N_INSNS (35)},	/* int_div */
-  6,						/* issue_rate */
-  4,						/* branch_cost */
-  3,						/* memory_cost */
-  4,						/* fmv_cost */
-  riscv_tune::features ({feature::overlap_op_by_pieces,
->>>>>>> fc27031e928 (RISC-V: List macro-op fusion pairs in riscv-cores.def)
 			 feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
   riscv_tune::fuse ({fusion::lui_addi, fusion::auipc_addi}),

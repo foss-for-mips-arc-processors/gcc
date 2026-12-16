@@ -1,9 +1,5 @@
-<<<<<<< HEAD
-=======
-TM_H += $(srcdir)/config/riscv/riscv-cores.def \
-	$(srcdir)/config/riscv/riscv-errata.def
+TM_H += $(srcdir)/config/riscv/riscv-cores.def
 
->>>>>>> fc27031e928 (RISC-V: List macro-op fusion pairs in riscv-cores.def)
 RISCV_BUILTINS_H = $(srcdir)/config/riscv/riscv-vector-builtins.h \
 		   $(srcdir)/config/riscv/riscv-vector-builtins.def \
 		   $(srcdir)/config/riscv/riscv-vector-builtins-functions.def \
