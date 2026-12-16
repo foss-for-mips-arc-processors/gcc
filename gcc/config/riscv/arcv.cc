@@ -807,29 +807,3 @@ arcv_sched_variable_issue (rtx_insn *insn, int more)
 
   return riscv_cached_can_issue_more;
 }
-
-/* Check whether out_insn's output reg is passed into input register 3 of
-   an fmadd instruction.  */
-bool
-arcv_fmadd_acc_bypass_p (rtx_insn *out_insn, rtx_insn *in_insn)
-{
-  rtx out_set = single_set (out_insn);
-  rtx in_set  = single_set (in_insn);
-
-  if (!out_set || !in_set || !REG_P (SET_DEST (out_set)))
-    return false;
-
-  rtx src = SET_SRC (in_set);
-
-  if (GET_CODE (src) == NEG)
-    src = XEXP (src, 0);
-
-  if (GET_CODE (src) != FMA)
-    return false;
-
-  rtx acc = XEXP (src, 2);
-  if (GET_CODE (acc) == NEG)
-    acc = XEXP (acc, 0);
-
-  return REG_P (acc) && REGNO (acc) == REGNO (SET_DEST (out_set));
-}
