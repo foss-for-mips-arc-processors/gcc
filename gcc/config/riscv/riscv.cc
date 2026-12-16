@@ -11601,21 +11601,12 @@ riscv_sched_variable_issue (FILE *, int, rtx_insn *insn, int more)
   return riscv_cached_can_issue_more;
 }
 
-<<<<<<< HEAD
-/* Implement TARGET_SCHED_REORDER.  The goal here is to look at the ready
-   queue and reorder it ever so slightly to encourage issing an insn with
-   the same vector configuration as the most recently issued vector
-   instruction.  That will reduce vsetvl instructions.  */
-static int
-riscv_sched_reorder (FILE *, int, rtx_insn **ready, int *nreadyp, int)
-=======
 /* Move a fusion partner in the highest-priority window to the next slot
    without disturbing existing scheduling groups.  */
 
 static bool
 riscv_sched_reorder_fusion (FILE *file, int verbose, rtx_insn **ready,
 			    int nready)
->>>>>>> f93da4816f7 (RISC-V: Implement macro-fusion ready-list reordering)
 {
   if (sched_fusion
       || sel_sched_p ()
