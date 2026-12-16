@@ -2472,15 +2472,8 @@ static const struct riscv_fusion_entry riscv_fusion_table[] =
     riscv_fuse_li_store, "RISCV_FUSE_LI_STORE" },
   { RISCV_FUSE_LUI_LD_REV,
     riscv_fuse_lui_ld_reversible, "RISCV_FUSE_LUI_LD_REV" },
-<<<<<<< HEAD
-=======
-  { RISCV_FUSE_BFEXT_SRLI,
-    riscv_fuse_bfext_srli, "RISCV_FUSE_BFEXT_SRLI" },
-  { RISCV_FUSE_BFEXT_SRAI,
-    riscv_fuse_bfext_srai, "RISCV_FUSE_BFEXT_SRAI" },
   { RISCV_FUSE_MULH_MUL,
     riscv_fuse_mulh_mul, "RISCV_FUSE_MULH_MUL" },
->>>>>>> d3be88ddf2f (riscv: rpx100: emit mulh(s/u) mul pairs in that order)
 };
 
 /* Return the name of fusion operation OP.  */
