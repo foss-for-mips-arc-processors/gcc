@@ -1,10 +1,5 @@
-<<<<<<< HEAD
 /* Subroutines used for code generation for Synopsys ARC-V processors.
    Copyright (C) 2025 Free Software Foundation, Inc.
-=======
-/* Subroutines used for code generation for ARC-V processors.
-   Copyright (C) 2026 Free Software Foundation, Inc.
->>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
 
 This file is part of GCC.
 
@@ -28,7 +23,6 @@ along with GCC; see the file COPYING3.  If not see
 #include "system.h"
 #include "coretypes.h"
 #include "backend.h"
-<<<<<<< HEAD
 #include "target.h"
 #include "rtl.h"
 #include "tree.h"
@@ -43,6 +37,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "alias.h"
 #include "fold-const.h"
 #include "output.h"
+#include "insn-config.h"
 #include "insn-attr.h"
 #include "flags.h"
 #include "explow.h"
@@ -528,14 +523,7 @@ arcv_fmadd_acc_bypass_p (rtx_insn *out_insn, rtx_insn *in_insn)
     acc = XEXP (acc, 0);
 
   return REG_P (acc) && REGNO (acc) == REGNO (SET_DEST (out_set));
-=======
-#include "rtl.h"
-#include "df.h"
-#include "tm_p.h"
-#include "insn-config.h"
-#include "insn-attr.h"
-#include "recog.h"
-#include "sched-int.h"
+}
 
 /* Scheduler state tracking for dual-pipe ARCV architectures.  */
 
@@ -764,5 +752,4 @@ arcv_sched_variable_issue (rtx_insn *insn, int more)
   riscv_cached_can_issue_more = more - 1;
 
   return riscv_cached_can_issue_more;
->>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
 }

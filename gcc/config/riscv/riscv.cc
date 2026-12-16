@@ -11761,20 +11761,12 @@ static int
 riscv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn,
 			 int cost, unsigned int)
 {
-<<<<<<< HEAD
-  /* Only do adjustments for the generic out-of-order scheduling model.  */
-  if (!TARGET_VECTOR || riscv_microarchitecture != generic_ooo)
-=======
   /* Use ARCV-specific cost adjustment for RHX-100.  */
   if (TARGET_ARCV_RHX100)
     return arcv_sched_adjust_cost (insn, dep_type, cost);
 
-  /* Only do adjustments for the generic out-of-order and spacemit_x60
-     scheduling model.  */
-  if (!TARGET_VECTOR
-      || (riscv_microarchitecture != generic_ooo
-	  && riscv_microarchitecture != spacemit_x60))
->>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
+  /* Only do adjustments for the generic out-of-order scheduling model.  */
+  if (!TARGET_VECTOR || riscv_microarchitecture != generic_ooo)
     return cost;
 
   if (recog_memoized (dep_insn) < 0)
@@ -11831,9 +11823,6 @@ riscv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn,
   return new_cost;
 }
 
-<<<<<<< HEAD
-/* Implement TARGET_SCHED_CAN_SPECULATE_INSN hook.  Return true if insn can
-=======
 /* Implement TARGET_SCHED_ADJUST_PRIORITY hook.  */
 
 static int
@@ -11846,7 +11835,6 @@ riscv_sched_adjust_priority (rtx_insn *insn, int priority)
 }
 
 /* Implement TARGET_SCHED_CAN_SPECULATE_INSN hook.  Return true if insn
->>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
    can be scheduled for speculative execution.  Reject vsetvl instructions to
    prevent the scheduler from hoisting them out of basic blocks without
    checking for data dependencies PR117974.  */
@@ -16828,15 +16816,9 @@ riscv_prefetch_cookie (rtx hint, rtx locality)
 #undef  TARGET_SCHED_ADJUST_COST
 #define TARGET_SCHED_ADJUST_COST riscv_sched_adjust_cost
 
-<<<<<<< HEAD
-=======
 #undef  TARGET_SCHED_ADJUST_PRIORITY
 #define TARGET_SCHED_ADJUST_PRIORITY riscv_sched_adjust_priority
 
-#undef TARGET_SCHED_REASSOCIATION_WIDTH
-#define TARGET_SCHED_REASSOCIATION_WIDTH riscv_reassociation_width
-
->>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
 #undef TARGET_SCHED_CAN_SPECULATE_INSN
 #define TARGET_SCHED_CAN_SPECULATE_INSN riscv_sched_can_speculate_insn
 

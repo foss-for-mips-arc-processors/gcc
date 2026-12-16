@@ -902,14 +902,11 @@ extern const char *th_output_move (rtx, rtx);
 extern bool th_print_operand_address (FILE *, machine_mode, rtx);
 #endif
 
-<<<<<<< HEAD
-/* Routines implemented in arcv.cc.  */
-extern bool arcv_macro_fusion_pair_p (rtx_insn *, rtx_insn *);
-=======
 extern int riscv_cached_can_issue_more;
 extern rtx_insn *riscv_last_scheduled_insn;
 
->>>>>>> 991257db0e3 (RISC-V: Implement scheduling for ARC-V RHX-100 series)
+/* Routines implemented in arcv.cc.  */
+extern bool arcv_macro_fusion_pair_p (rtx_insn *, rtx_insn *);
 extern bool arcv_mpy_1c_bypass_p (rtx_insn *, rtx_insn *);
 extern bool arcv_mpy_2c_bypass_p (rtx_insn *, rtx_insn *);
 extern bool arcv_mpy_10c_bypass_p (rtx_insn *, rtx_insn *);
