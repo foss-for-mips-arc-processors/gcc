@@ -1,5 +1,5 @@
 /* { dg-do compile } */
-/* { dg-options "-O3 -march=rv64gcv -mabi=lp64d -fno-schedule-insns" } */
+/* { dg-options "-O3 -march=rv64gcv -mabi=lp64d -fno-schedule-insns -mtune=rocket" } */
 
 int
 foo (int *__restrict a, int n)

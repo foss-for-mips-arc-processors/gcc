@@ -1,4 +1,5 @@
 /* { dg-do compile } */
+/* { dg-additional-options "-mtune=rocket" } */
 /* { dg-additional-options "-std=c99 -march=rv32gcv_zvfh -mabi=ilp32d -mrvv-vector-bits=zvl -funroll-all-loops -fno-schedule-insns -fno-schedule-insns2 -mno-autovec-segment" } */
 
 #include "struct_vect-3.c"
