@@ -274,27 +274,74 @@ struct riscv_integer_op {
    The worst case is LUI, ADDI, SLLI, ADDI, SLLI, ADDI, SLLI, ADDI.  */
 #define RISCV_MAX_INTEGER_OPS 8
 
-enum riscv_fusion_pairs
+/* Options that a tune info gives after its costs, in any order.  */
+namespace riscv_tune {
+
+/* Boolean tuning features, see RISCV_TUNE_FEATURE in riscv-cores.def.  */
+enum class feature
 {
-  RISCV_FUSE_NOTHING = 0,
-  RISCV_FUSE_ZEXTW = (1 << 0),
-  RISCV_FUSE_ZEXTH = (1 << 1),
-  RISCV_FUSE_ZEXTWS = (1 << 2),
-  RISCV_FUSE_LDINDEXED = (1 << 3),
-  RISCV_FUSE_LUI_ADDI = (1 << 4),
-  RISCV_FUSE_AUIPC_ADDI = (1 << 5),
-  RISCV_FUSE_LUI_LD = (1 << 6),
-  RISCV_FUSE_AUIPC_LD = (1 << 7),
-  RISCV_FUSE_LDPREINCREMENT = (1 << 8),
-  RISCV_FUSE_ALIGNED_STD = (1 << 9),
-  RISCV_FUSE_CACHE_ALIGNED_STD = (1 << 10),
-  RISCV_FUSE_BFEXT = (1 << 11),
-  RISCV_FUSE_EXPANDED_LD = (1 << 12),
-  RISCV_FUSE_B_ALUI = (1 << 13),
-  RISCV_FUSE_ARCV = (1 << 14),
+#define RISCV_TUNE_FEATURE(NAME) NAME,
+#include "riscv-cores.def"
 };
 
-/* Costs of various operations on the different architectures.  */
+static constexpr unsigned num_features = 0
+#define RISCV_TUNE_FEATURE(NAME) + 1
+#include "riscv-cores.def"
+  ;
+
+/* A set of features, e.g. features ({feature::prefer_agnostic}).  */
+class features
+{
+public:
+  constexpr features () : m_bits (0) {}
+
+  constexpr features (std::initializer_list<feature> list) : m_bits (0)
+  {
+    for (feature f : list)
+      m_bits |= bit (f);
+  }
+
+  constexpr bool test (feature f) const { return (m_bits & bit (f)) != 0; }
+
+private:
+  static_assert (num_features <= 64, "too many tuning features");
+
+  static constexpr uint64_t
+  bit (feature f)
+  {
+    return (uint64_t) 1 << static_cast<unsigned> (f);
+  }
+
+  uint64_t m_bits;
+};
+
+/* The pairs that macro-op fusion handles, e.g. fuse ({fusion::zextw}).  */
+struct fuse
+{
+  unsigned HOST_WIDE_INT value;
+
+  constexpr fuse (std::initializer_list<fusion> list) : value (0)
+  {
+    for (fusion op : list)
+      value |= HOST_WIDE_INT_1U << static_cast<int> (op);
+  }
+};
+
+#define RISCV_TUNE_PARAM(NAME, TYPE, DEFAULT)			\
+  struct NAME							\
+  {								\
+    TYPE value;							\
+    constexpr explicit NAME (TYPE v) : value (v) {}		\
+  };
+#include "riscv-cores.def"
+
+} // namespace riscv_tune
+
+using riscv_tune::feature;
+using riscv_tune::fusion;
+
+/* Tuning parameters of a core: the costs of various operations, then the
+   options listed in riscv-cores.def.  */
 
 struct riscv_tune_param
 {
@@ -307,18 +354,56 @@ struct riscv_tune_param
   unsigned short branch_cost;
   unsigned short memory_cost;
   unsigned short fmv_cost;
-  bool slow_unaligned_access;
-  bool vector_unaligned_access;
-  bool use_divmod_expansion;
-  bool overlap_op_by_pieces;
-  bool use_zero_stride_load;
-  bool speculative_sched_vsetvl;
-  unsigned int fusible_ops;
-  const struct cpu_vector_cost *vec_costs;
-  const char *function_align;
-  const char *jump_align;
-  const char *loop_align;
-  bool prefer_agnostic;
+  riscv_tune::features tune_features;
+  unsigned HOST_WIDE_INT fusible_ops = RISCV_FUSE_NOTHING;
+#define RISCV_TUNE_PARAM(NAME, TYPE, DEFAULT) TYPE NAME = DEFAULT;
+#include "riscv-cores.def"
+  /* The costs come first, in order; OPTS are riscv_tune::* options, in any
+     order.  */
+  template <typename... T>
+  constexpr riscv_tune_param (const unsigned short (&fp_add_)[2],
+			      const unsigned short (&fp_mul_)[2],
+			      const unsigned short (&fp_div_)[2],
+			      const unsigned short (&int_mul_)[2],
+			      const unsigned short (&int_div_)[2],
+			      unsigned short issue_rate_,
+			      unsigned short branch_cost_,
+			      unsigned short memory_cost_,
+			      unsigned short fmv_cost_,
+			      T... opts)
+    : fp_add {fp_add_[0], fp_add_[1]},
+      fp_mul {fp_mul_[0], fp_mul_[1]},
+      fp_div {fp_div_[0], fp_div_[1]},
+      int_mul {int_mul_[0], int_mul_[1]},
+      int_div {int_div_[0], int_div_[1]},
+      issue_rate (issue_rate_), branch_cost (branch_cost_),
+      memory_cost (memory_cost_), fmv_cost (fmv_cost_)
+  {
+    set (opts...);
+  }
+
+#define RISCV_TUNE_FEATURE(NAME)				\
+  constexpr bool NAME () const					\
+  {								\
+    return tune_features.test (feature::NAME);			\
+  }
+#include "riscv-cores.def"
+
+private:
+  constexpr void set () {}
+
+  template <typename T, typename... R>
+  constexpr void set (T opt, R... rest)
+  {
+    apply (opt);
+    set (rest...);
+  }
+
+  constexpr void apply (riscv_tune::features f) { tune_features = f; }
+  constexpr void apply (riscv_tune::fuse f) { fusible_ops = f.value; }
+#define RISCV_TUNE_PARAM(NAME, TYPE, DEFAULT)			\
+  constexpr void apply (riscv_tune::NAME o) { NAME = o.value; }
+#include "riscv-cores.def"
 };
 
 
@@ -339,9 +424,6 @@ unsigned riscv_stack_boundary;
 
 /* Whether in riscv_output_mi_thunk. */
 static bool riscv_in_thunk_func = false;
-
-/* Return true if the instruction fusion described by OP is enabled.  */
-static bool riscv_fusion_enabled_p (enum riscv_fusion_pairs op);
 
 /* If non-zero, this is an offset to be added to SP to redefine the CFA
    when restoring the FP register from the stack.  Only valid when generating
@@ -419,6 +501,16 @@ static const common_vector_cost rvv_vls_vector_cost = {
   1, /* align_store_cost  */
   2, /* unalign_load_cost  */
   2, /* unalign_store_cost  */
+  2, /* reduc_i8_cost  */
+  2, /* reduc_i16_cost  */
+  2, /* reduc_i32_cost  */
+  2, /* reduc_i64_cost  */
+  2, /* reduc_f16_cost  */
+  2, /* reduc_f32_cost  */
+  2, /* reduc_f64_cost  */
+  20, /* reduc_f16_ordered_cost  */
+  10, /* reduc_f32_ordered_cost  */
+  5, /* reduc_f64_ordered_cost  */
 };
 
 /* RVV costs for VLA vector operations.  */
@@ -442,6 +534,16 @@ static const scalable_vector_cost rvv_vla_vector_cost = {
     1, /* align_store_cost  */
     2, /* unalign_load_cost  */
     2, /* unalign_store_cost  */
+    2, /* reduc_i8_cost  */
+    2, /* reduc_i16_cost  */
+    2, /* reduc_i32_cost  */
+    2, /* reduc_i64_cost  */
+    2, /* reduc_f16_cost  */
+    2, /* reduc_f32_cost  */
+    2, /* reduc_f64_cost  */
+    20, /* reduc_f16_ordered_cost  */
+    10, /* reduc_f32_ordered_cost  */
+    5, /* reduc_f64_ordered_cost  */
   },
 };
 
@@ -468,7 +570,7 @@ static const struct cpu_vector_cost generic_vector_cost = {
 };
 
 /* Costs to use when optimizing for generic.  */
-static const struct riscv_tune_param generic_tune_info = {
+static constexpr struct riscv_tune_param generic_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -478,22 +580,12 @@ static const struct riscv_tune_param generic_tune_info = {
   4,						/* branch_cost */
   5,						/* memory_cost */
   8,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for rocket.  */
-static const struct riscv_tune_param rocket_tune_info = {
+static constexpr struct riscv_tune_param rocket_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -503,22 +595,12 @@ static const struct riscv_tune_param rocket_tune_info = {
   3,						/* branch_cost */
   5,						/* memory_cost */
   8,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for Sifive 7 Series.  */
-static const struct riscv_tune_param sifive_7_tune_info = {
+static constexpr struct riscv_tune_param sifive_7_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -528,22 +610,12 @@ static const struct riscv_tune_param sifive_7_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for Sifive p400 Series.  */
-static const struct riscv_tune_param sifive_p400_tune_info = {
+static constexpr struct riscv_tune_param sifive_p400_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -553,22 +625,15 @@ static const struct riscv_tune_param sifive_p400_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,  /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::fuse ({fusion::lui_addi, fusion::auipc_addi}),
+  riscv_tune::vec_costs (&generic_vector_cost),
 };
 
 /* Costs to use when optimizing for Sifive p600 Series.  */
-static const struct riscv_tune_param sifive_p600_tune_info = {
+static constexpr struct riscv_tune_param sifive_p600_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -578,22 +643,15 @@ static const struct riscv_tune_param sifive_p600_tune_info = {
   4,						/* branch_cost */
   3,						/* memory_cost */
   4,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_LUI_ADDI | RISCV_FUSE_AUIPC_ADDI,  /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::fuse ({fusion::lui_addi, fusion::auipc_addi}),
+  riscv_tune::vec_costs (&generic_vector_cost),
 };
 
 /* Costs to use when optimizing for T-HEAD c906.  */
-static const struct riscv_tune_param thead_c906_tune_info = {
+static constexpr struct riscv_tune_param thead_c906_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)}, /* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)}, /* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)}, /* fp_div */
@@ -603,22 +661,11 @@ static const struct riscv_tune_param thead_c906_tune_info = {
   3,            /* branch_cost */
   5,            /* memory_cost */
   8,		/* fmv_cost */
-  false,            /* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,	/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for xiangshan nanhu.  */
-static const struct riscv_tune_param xiangshan_nanhu_tune_info = {
+static constexpr struct riscv_tune_param xiangshan_nanhu_tune_info = {
   {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_add */
   {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_mul */
   {COSTS_N_INSNS (10), COSTS_N_INSNS (20)},	/* fp_div */
@@ -628,22 +675,14 @@ static const struct riscv_tune_param xiangshan_nanhu_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   3,						/* fmv_cost */
-  true,						/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_ZEXTW | RISCV_FUSE_ZEXTH,          /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::fuse ({fusion::zextw, fusion::zexth}),
 };
 
 /* Costs to use when optimizing for a generic ooo profile.  */
-static const struct riscv_tune_param generic_ooo_tune_info = {
+static constexpr struct riscv_tune_param generic_ooo_tune_info = {
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
   {COSTS_N_INSNS (5), COSTS_N_INSNS (6)},	/* fp_mul */
   {COSTS_N_INSNS (7), COSTS_N_INSNS (8)},	/* fp_div */
@@ -653,22 +692,88 @@ static const struct riscv_tune_param generic_ooo_tune_info = {
   3,						/* branch_cost */
   4,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  true,						/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::vector_unaligned_access,
+			 feature::overlap_op_by_pieces,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::vec_costs (&generic_vector_cost),
+};
+
+static const common_vector_cost xt_c9501_vls_vector_cost = {
+  3, /* int_stmt_cost  */
+  4, /* fp_stmt_cost  */
+  99, /* gather_load_cost  */
+  32, /* scatter_store_cost  */
+  8, /* segment_permute (2) */
+  9, /* segment_permute (3) */
+  9, /* segment_permute (4) */
+  12, /* segment_permute (5) */
+  12, /* segment_permute (6) */
+  12, /* segment_permute (7) */
+  12, /* segment_permute (8) */
+  2, /* vec_to_scalar_cost  */
+  2, /* scalar_to_vec_cost  */
+  4, /* permute_cost  */
+  6, /* align_load_cost  */
+  1, /* align_store_cost  */
+  8, /* unalign_load_cost  */
+  2, /* unalign_store_cost  */
+  6, /* reduc_i8_cost  */
+  6, /* reduc_i16_cost  */
+  6, /* reduc_i32_cost  */
+  6, /* reduc_i64_cost  */
+  11, /* reduc_f16_cost  */
+  11, /* reduc_f32_cost  */
+  9, /* reduc_f64_cost  */
+  17, /* reduc_f16_ordered_cost  */
+  16, /* reduc_f32_ordered_cost  */
+  12, /* reduc_f64_ordered_cost  */
+};
+
+static const scalable_vector_cost
+  xt_c9501_vla_vector_cost (xt_c9501_vls_vector_cost);
+
+static const struct cpu_vector_cost xt_c9501_vector_cost = {
+  1,				/* scalar_int_stmt_cost  */
+  2,				/* scalar_fp_stmt_cost  */
+  4,				/* scalar_load_cost  */
+  1,				/* scalar_store_cost  */
+  1,				/* cond_taken_branch_cost  */
+  1,				/* cond_not_taken_branch_cost  */
+  &xt_c9501_vls_vector_cost,	/* vls  */
+  &xt_c9501_vla_vector_cost,	/* vla  */
+  &rvv_regmove_vector_cost,	/* regmove  */
+};
+
+/* Costs to use when optimizing for XT C9501.  */
+static constexpr struct riscv_tune_param xt_c9501_tune_info = {
+  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
+  {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_mul */
+  {COSTS_N_INSNS (8), COSTS_N_INSNS (13)},	/* fp_div */
+  {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* int_mul */
+  {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* int_div */
+  8,						/* issue_rate */
+  2,						/* branch_cost */
+  5,						/* memory_cost */
+  2,						/* fmv_cost */
+  riscv_tune::features ({feature::use_divmod_expansion,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::fuse ({fusion::lui_addi, fusion::auipc_addi, fusion::sub_seqz,
+		     fusion::add_andi, fusion::ldindexed, fusion::add_st,
+		     fusion::andi_add, fusion::logic_logic, fusion::slli_srli,
+		     fusion::srli_add, fusion::ldpreincrement,
+		     fusion::preindex_st, fusion::postindex_ld,
+		     fusion::postindex_st, fusion::ldst_pair_inc,
+		     fusion::ldst_pair_dec}),
+  riscv_tune::vec_costs (&xt_c9501_vector_cost),
+  riscv_tune::function_align ("32"),
+  riscv_tune::jump_align ("8"),
+  riscv_tune::loop_align ("16"),
 };
 
 /* Costs to use when optimizing for Tenstorrent Ascalon 8 wide.  */
-static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
+static constexpr struct riscv_tune_param tt_ascalon_d8_tune_info = {
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
   {COSTS_N_INSNS (3), COSTS_N_INSNS (3)},	/* fp_mul */
   {COSTS_N_INSNS (9), COSTS_N_INSNS (16)},	/* fp_div */
@@ -678,22 +783,16 @@ static const struct riscv_tune_param tt_ascalon_d8_tune_info = {
   4,						/* branch_cost */
   4,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  true,						/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  true,						/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  &generic_vector_cost,				/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::vector_unaligned_access,
+			 feature::use_divmod_expansion,
+			 feature::overlap_op_by_pieces,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::vec_costs (&generic_vector_cost),
 };
 
 /* Costs to use when optimizing for size.  */
-static const struct riscv_tune_param optimize_size_tune_info = {
+static constexpr struct riscv_tune_param optimize_size_tune_info = {
   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* fp_add */
   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* fp_mul */
   {COSTS_N_INSNS (1), COSTS_N_INSNS (1)},	/* fp_div */
@@ -703,22 +802,11 @@ static const struct riscv_tune_param optimize_size_tune_info = {
   1,						/* branch_cost */
   2,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,                           /* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  false,					/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_zero_stride_load}),
 };
 
 /* Costs to use when optimizing for MIPS P8700 */
-static const struct riscv_tune_param mips_p8700_tune_info = {
+static constexpr struct riscv_tune_param mips_p8700_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* fp_add */
   {COSTS_N_INSNS (5), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (17), COSTS_N_INSNS (17)},	/* fp_div */
@@ -728,22 +816,14 @@ static const struct riscv_tune_param mips_p8700_tune_info = {
   8,            /* branch_cost */
   4,            /* memory_cost */
   8,            /* fmv_cost */
-  true,         /* slow_unaligned_access */
-  false,        /* vector_unaligned_access */
-  true,         /* use_divmod_expansion */
-  false,        /* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,         /* vector cost */
-  NULL,         /* function_align */
-  NULL,         /* jump_align */
-  NULL,		/* loop_align.  */
-  true,		/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_divmod_expansion,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for MIPS m8500.  */
-static const struct riscv_tune_param mips_m8500_tune_info = {
+static constexpr struct riscv_tune_param mips_m8500_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (8)},	/* fp_add.  */
   {COSTS_N_INSNS (3), COSTS_N_INSNS (6)},	/* fp_mul.  */
   {COSTS_N_INSNS (13), COSTS_N_INSNS (26)},	/* fp_div.  */
@@ -753,22 +833,13 @@ static const struct riscv_tune_param mips_m8500_tune_info = {
   6,						/* branch_cost.  */
   4,						/* memory_cost.  */
   8,						/* fmv_cost.  */
-  true,						/* slow_unaligned_access.  */
-  false,					/* vector_unaligned_access.  */
-  false,					/* use_divmod_expansion.  */
-  false,					/* overlap_op_by_pieces.  */
-  true,						/* use_zero_stride_load.  */
-  false,					/* speculative_sched_vsetvl.  */
-  RISCV_FUSE_NOTHING,		/* fusible_ops.  */
-  NULL,						/* vector cost.  */
-  NULL,						/* function_align.  */
-  NULL,						/* jump_align.  */
-  NULL,						/* loop_align.  */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for MIPS i8500.  */
-static const struct riscv_tune_param mips_i8500_tune_info = {
+static constexpr struct riscv_tune_param mips_i8500_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},     /* fp_add.  */
   {COSTS_N_INSNS (5), COSTS_N_INSNS (5)},     /* fp_mul.  */
   {COSTS_N_INSNS (32), COSTS_N_INSNS (32)},   /* fp_div.  */
@@ -778,22 +849,13 @@ static const struct riscv_tune_param mips_i8500_tune_info = {
   6,      /* branch_cost.  */
   4,      /* memory_cost.  */
   8,      /* fmv_cost.  */
-  true,     /* slow_unaligned_access.  */
-  false,    /* vector_unaligned_access.  */
-  false,    /* use_divmod_expansion.  */
-  false,    /* overlap_op_by_pieces.  */
-  true,     /* use_zero_stride_load.  */
-  false,    /* speculative_sched_vsetvl.  */
-  RISCV_FUSE_NOTHING,   /* fusible_ops.  */
-  NULL,     /* vector cost.  */
-  NULL,     /* function_align.  */
-  NULL,     /* jump_align.  */
-  NULL,     /* loop_align.  */
-  true,     /* prefer-agnostic.  */
+  riscv_tune::features ({feature::slow_unaligned_access,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Andes 25 series.  */
-static const struct riscv_tune_param andes_25_tune_info = {
+static constexpr struct riscv_tune_param andes_25_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -803,21 +865,11 @@ static const struct riscv_tune_param andes_25_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align.  */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_divmod_expansion,
+			 feature::prefer_agnostic}),
 };
 
-static const struct riscv_tune_param spacemit_x60_tune_info= {
+static constexpr struct riscv_tune_param spacemit_x60_tune_info= {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
   {COSTS_N_INSNS (15), COSTS_N_INSNS (22)},	/* fp_div */
@@ -827,22 +879,12 @@ static const struct riscv_tune_param spacemit_x60_tune_info= {
   3,						/* branch_cost */
   5,						/* memory_cost */
   6,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  true,						/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::speculative_sched_vsetvl,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Andes 23 series.  */
-static const struct riscv_tune_param andes_23_tune_info = {
+static constexpr struct riscv_tune_param andes_23_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},       /* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},       /* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},     /* fp_div */
@@ -852,22 +894,12 @@ static const struct riscv_tune_param andes_23_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_divmod_expansion,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Andes 45 series.  */
-static const struct riscv_tune_param andes_45_tune_info = {
+static constexpr struct riscv_tune_param andes_45_tune_info = {
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},       /* fp_add */
   {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},       /* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},     /* fp_div */
@@ -877,22 +909,12 @@ static const struct riscv_tune_param andes_45_tune_info = {
   3,						/* branch_cost */
   3,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  true,						/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  false,					/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_divmod_expansion,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Synopsys RMX-100.  */
-static const struct riscv_tune_param arcv_rmx100_tune_info = {
+static constexpr struct riscv_tune_param arcv_rmx100_tune_info = {
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_mul */
   {COSTS_N_INSNS (17), COSTS_N_INSNS (17)},	/* fp_div */
@@ -902,22 +924,12 @@ static const struct riscv_tune_param arcv_rmx100_tune_info = {
   4,						/* branch_cost */
   2,						/* memory_cost */
   4,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
 };
 
 /* Costs to use when optimizing for Synopsys RMX-500.  */
-static const struct riscv_tune_param arcv_rmx500_tune_info = {
+static constexpr struct riscv_tune_param arcv_rmx500_tune_info = {
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_add */
   {COSTS_N_INSNS (2), COSTS_N_INSNS (2)},	/* fp_mul */
   {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
@@ -927,68 +939,34 @@ static const struct riscv_tune_param arcv_rmx500_tune_info = {
   9,						/* branch_cost */
   2,						/* memory_cost */
   8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_NOTHING,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+  riscv_tune::features ({feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::fuse ({fusion::mult_add, fusion::li_branch,
+		     fusion::adjacent_load, fusion::adjacent_store,
+		     fusion::ls_update, fusion::lui_st, fusion::li_store,
+		     fusion::bfext_srli, fusion::lui_ld_rev,
+		     fusion::adjacent_fp_load, fusion::adjacent_fp_store,
+		     fusion::fp_ls_update}),
 };
 
 /* Costs to use when optimizing for Synopsys RHX-100.  */
-static const struct riscv_tune_param arcv_rhx100_tune_info = {
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
-  {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* int_mul */
-  {COSTS_N_INSNS (27), COSTS_N_INSNS (43)},	/* int_div */
-  4,						/* issue_rate */
-  9,						/* branch_cost */
-  2,						/* memory_cost */
-  8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_ARCV,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
-};
-
-/* Costs to use when optimizing for Synopsys RPX-100.  */
-static const struct riscv_tune_param arcv_rpx100_tune_info = {
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_add */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},	/* fp_mul */
-  {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},	/* fp_div */
-  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},	/* int_mul */
-  {COSTS_N_INSNS (27), COSTS_N_INSNS (43)},	/* int_div */
-  4,						/* issue_rate */
-  9,						/* branch_cost */
-  2,						/* memory_cost */
-  8,						/* fmv_cost */
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  RISCV_FUSE_ARCV,				/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
+static constexpr struct riscv_tune_param arcv_rhx100_tune_info = {
+  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},      /* fp_add */
+  {COSTS_N_INSNS (4), COSTS_N_INSNS (5)},      /* fp_mul */
+  {COSTS_N_INSNS (20), COSTS_N_INSNS (20)},    /* fp_div */
+  {COSTS_N_INSNS (4), COSTS_N_INSNS (4)},      /* int_mul */
+  {COSTS_N_INSNS (27), COSTS_N_INSNS (43)},    /* int_div */
+  4,					       /* issue_rate */
+  9,					       /* branch_cost */
+  2,					       /* memory_cost */
+  8,					       /* fmv_cost */
+  riscv_tune::features ({feature::use_divmod_expansion,
+			 feature::use_zero_stride_load,
+			 feature::prefer_agnostic}),
+  riscv_tune::fuse ({fusion::bfext_srli, fusion::mult_add, fusion::li_branch,
+		     fusion::li_store, fusion::lui_st, fusion::lui_ld_rev,
+		     fusion::adjacent_load, fusion::adjacent_store,
+		     fusion::ls_update, fusion::mulh_mul}),
 };
 
 static bool riscv_avoid_shrink_wrapping_separate ();
@@ -2519,7 +2497,7 @@ riscv_vls_mode_p (machine_mode mode)
    2. RVV tuple mode.
    3. RVV vls mode.  */
 
-static bool
+bool
 riscv_vector_mode_p (machine_mode mode)
 {
   return riscv_vla_mode_p (mode) || riscv_tuple_mode_p (mode)
@@ -4374,6 +4352,29 @@ riscv_extend_cost (rtx op, bool unsigned_p)
   return COSTS_N_INSNS (2);
 }
 
+/* Return true if X is a word_mode ZERO_EXTRACT or SIGN_EXTRACT of a
+   register with a constant field inside it, and the tune fuses the
+   slli + srli (respectively srai) pair that implements it.  */
+
+static bool
+riscv_fused_bitfield_extract_p (rtx x)
+{
+  unsigned HOST_WIDE_INT ops = RISCV_FUSE_BFEXT;
+  if (GET_CODE (x) == ZERO_EXTRACT)
+    ops |= RISCV_FUSE_BFEXT_SRLI;
+  if (!(riscv_get_fusible_ops () & ops) || GET_MODE (x) != word_mode)
+    return false;
+
+  rtx op = XEXP (x, 0);
+  rtx len = XEXP (x, 1);
+  rtx pos = XEXP (x, 2);
+  return ((REG_P (op) || (SUBREG_P (op) && REG_P (SUBREG_REG (op))))
+	  && CONST_INT_P (len)
+	  && CONST_INT_P (pos)
+	  && IN_RANGE (INTVAL (len), 1, BITS_PER_WORD)
+	  && IN_RANGE (INTVAL (pos), 0, BITS_PER_WORD - INTVAL (len)));
+}
+
 /* Implement TARGET_RTX_COSTS.  */
 
 #define SINGLE_SHIFT_COST 1
@@ -4669,10 +4670,15 @@ riscv_rtx_costs (rtx x, machine_mode mode, int outer_code, int opno ATTRIBUTE_UN
 	}
       gcc_fallthrough ();
     case SIGN_EXTRACT:
-      if ((TARGET_ARCV_FUSION || TARGET_XTHEADBB)
-	  && outer_code == SET
+      if (TARGET_XTHEADBB && outer_code == SET
 	  && CONST_INT_P (XEXP (x, 1))
 	  && CONST_INT_P (XEXP (x, 2)))
+	{
+	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
+	  return true;
+	}
+      /* A slli + srli/srai pair that the core fuses.  */
+      if (speed && outer_code == SET && riscv_fused_bitfield_extract_p (x))
 	{
 	  *total = COSTS_N_INSNS (SINGLE_SHIFT_COST);
 	  return true;
@@ -6778,9 +6784,6 @@ riscv_vector_type_p (const_tree type)
      more vector types may be allowed, such as GNU vector type, etc.  */
   return riscv_vector::builtin_type_p (type);
 }
-
-static unsigned int
-riscv_hard_regno_nregs (unsigned int regno, machine_mode mode);
 
 /* Subroutine of riscv_get_arg_info.  */
 
@@ -11299,7 +11302,7 @@ riscv_register_move_cost (machine_mode mode,
 
 /* Implement TARGET_HARD_REGNO_NREGS.  */
 
-static unsigned int
+unsigned int
 riscv_hard_regno_nregs (unsigned int regno, machine_mode mode)
 {
   if (riscv_vla_mode_p (mode))
@@ -11490,6 +11493,12 @@ struct last_vconfig
   rtx avl;
 } last_vconfig;
 
+/* Ready-list macro-fusion state for the current scheduling block.  */
+
+int riscv_cached_can_issue_more;
+rtx_insn *riscv_last_scheduled_insn;
+static bool riscv_last_fusion_insn_p;
+
 /* Clear LAST_VCONFIG so we have no known state.  */
 static void
 clear_vconfig (void)
@@ -11533,40 +11542,74 @@ compatible_with_last_vconfig (rtx_insn *insn)
   return true;
 }
 
-/* Implement TARGET_SCHED_INIT, we use this to track the vector configuration
-   of the last issued vector instruction.  We can then use that information
-   to potentially adjust the ready queue to issue instructions of a compatible
-   vector configuration instead of a conflicting configuration.  That will
-   reduce the number of vsetvl instructions we ultimately emit.  */
+/* Return true if INSN is part of an existing scheduling group.  */
+
+static bool
+riscv_sched_group_member_p (rtx_insn *insn)
+{
+  if (SCHED_GROUP_P (insn))
+    return true;
+
+  rtx_insn *next = next_nonnote_nondebug_insn_bb (insn);
+  return next && INSN_P (next) && SCHED_GROUP_P (next);
+}
+
+/* Implement TARGET_SCHED_INIT.  Track the vector configuration of the last
+   issued vector instruction so that reordering can reduce vsetvl instructions.
+   Also reset the ready-list fusion state for each scheduling block.  */
 static void
 riscv_sched_init (FILE *, int, int)
 {
   clear_vconfig ();
-
-  if (TARGET_ARCV_FUSION)
-    arcv_sched_init ();
+  riscv_cached_can_issue_more = riscv_issue_rate ();
+  riscv_last_scheduled_insn = NULL;
+  riscv_last_fusion_insn_p = false;
 }
 
 /* Implement TARGET_SCHED_VARIABLE_ISSUE.  */
 static int
 riscv_sched_variable_issue (FILE *, int, rtx_insn *insn, int more)
 {
-
-  if (TARGET_ARCV_FUSION)
-    if (!arcv_can_issue_more_p (riscv_issue_rate (), more))
+  if (TARGET_ARCV_FUSION
+      && !arcv_can_issue_more_p (riscv_issue_rate (), more, insn))
+    {
+      riscv_cached_can_issue_more = 0;
       return 0;
+    }
 
   if (DEBUG_INSN_P (insn))
-    return more;
+    {
+      riscv_cached_can_issue_more = more;
+      return more;
+    }
 
   rtx_code code = GET_CODE (PATTERN (insn));
   if (code == USE || code == CLOBBER)
-    return more;
+    {
+      riscv_cached_can_issue_more = more;
+      return more;
+    }
+
+  bool fusion_p = riscv_sched_group_member_p (insn);
+  if (!fusion_p
+      && !sched_fusion
+      && riscv_last_scheduled_insn
+      && !riscv_last_fusion_insn_p
+      && (BLOCK_FOR_INSN (riscv_last_scheduled_insn)
+	  == BLOCK_FOR_INSN (insn))
+      && riscv_get_fusion_pair_type (riscv_last_scheduled_insn, insn)
+	 != RISCV_FUSE_NOTHING)
+    fusion_p = true;
+  riscv_last_fusion_insn_p = fusion_p;
+  riscv_last_scheduled_insn = insn;
 
   /* GHOST insns are used for blockage and similar cases which
      effectively end a cycle.  */
   if (get_attr_type (insn) == TYPE_GHOST)
-    return 0;
+    {
+      riscv_cached_can_issue_more = 0;
+      return 0;
+    }
 
   /* If we ever encounter an insn with an unknown type, trip
      an assert so we can find and fix this problem.  */
@@ -11600,27 +11643,86 @@ riscv_sched_variable_issue (FILE *, int, rtx_insn *insn, int more)
 	  last_vconfig.ma = mask_agnostic_p (insn);
 	}
     }
-
   if (TARGET_ARCV_FUSION)
-    return arcv_sched_variable_issue (insn, more);
+    {
+      more = arcv_sched_variable_issue (insn, more);
+      riscv_cached_can_issue_more = more;
+      return more;
+    }
 
-  return more - 1;
+  riscv_cached_can_issue_more = more - 1;
+  return riscv_cached_can_issue_more;
 }
 
-/* Implement TARGET_SCHED_REORDER.  The goal here is to look at the ready
-   queue and reorder it ever so slightly to encourage issing an insn with
-   the same vector configuration as the most recently issued vector
-   instruction.  That will reduce vsetvl instructions.  */
-static int
-riscv_sched_reorder (FILE *, int, rtx_insn **ready, int *nreadyp, int)
+/* Move a fusion partner in the highest-priority window to the next slot
+   without disturbing existing scheduling groups.  */
+
+static bool
+riscv_sched_reorder_fusion (FILE *file, int verbose, rtx_insn **ready,
+			    int nready)
 {
+  if (sched_fusion
+      || sel_sched_p ()
+      || !riscv_macro_fusion_p ()
+      || !riscv_last_scheduled_insn
+      || riscv_last_fusion_insn_p
+      || nready == 0)
+    return false;
+
+  int priority = INSN_PRIORITY (ready[nready - 1]);
+  for (int i = nready - 1; i >= 0; --i)
+    {
+      rtx_insn *insn = ready[i];
+
+      if (INSN_PRIORITY (insn) < priority)
+	break;
+
+      if (riscv_sched_group_member_p (insn))
+	continue;
+
+      if (BLOCK_FOR_INSN (insn)
+	  != BLOCK_FOR_INSN (riscv_last_scheduled_insn))
+	continue;
+
+      if (riscv_get_fusion_pair_type (riscv_last_scheduled_insn, insn)
+	  == RISCV_FUSE_NOTHING)
+	continue;
+
+      if (i != nready - 1)
+	{
+	  for (int j = i; j < nready - 1; ++j)
+	    ready[j] = ready[j + 1];
+	  ready[nready - 1] = insn;
+
+	  if (verbose && file)
+	    fprintf (file, ";;\t\tFusion reorder: (%d, %d)\n",
+		     INSN_UID (riscv_last_scheduled_insn), INSN_UID (insn));
+	}
+      return true;
+    }
+
+  return false;
+}
+
+/* Implement TARGET_SCHED_REORDER.  Try to keep a macro-fusion pair adjacent
+   across a cycle boundary, then prefer an instruction with the same vector
+   configuration as the last issued vector instruction to reduce vsetvl
+   instructions.  */
+static int
+riscv_sched_reorder (FILE *file, int verbose, rtx_insn **ready,
+		     int *nreadyp, int)
+{
+  riscv_cached_can_issue_more = riscv_issue_rate ();
+
+  if (riscv_sched_reorder_fusion (file, verbose, ready, *nreadyp))
+    return riscv_cached_can_issue_more;
+
   /* If we don't have a valid prior vector configuration, then there is
      no point in reordering the ready queue, similarly if there is
      just one entry in the queue.  */
   if (!last_vconfig.valid || *nreadyp == 1)
     return riscv_issue_rate ();
 
-  return riscv_issue_rate ();
   int nready = *nreadyp;
   int priority = INSN_PRIORITY (ready[nready - 1]);
   for (int i = nready - 1; i >= 0; i--)
@@ -11660,754 +11762,26 @@ riscv_sched_reorder (FILE *, int, rtx_insn **ready, int *nreadyp, int)
   return riscv_issue_rate ();
 }
 
-
-/* Implement TARGET_SCHED_MACRO_FUSION_P.  Return true if target supports
-   instruction fusion of some sort.  */
-
-static bool
-riscv_macro_fusion_p (void)
-{
-  return tune_param->fusible_ops != RISCV_FUSE_NOTHING;
-}
-
-/* Return true iff the instruction fusion described by OP is enabled.  */
-
-static bool
-riscv_fusion_enabled_p(enum riscv_fusion_pairs op)
-{
-  return tune_param->fusible_ops & op;
-}
-
-/* Matches an add:
-   (set (reg:DI rd) (plus:SI (reg:SI rs1) (reg:SI rs2))) */
-
-static bool
-riscv_set_is_add (rtx set)
-{
-  return (GET_CODE (SET_SRC (set)) == PLUS
-	  && REG_P (XEXP (SET_SRC (set), 0))
-	  && REG_P (XEXP (SET_SRC (set), 1))
-	  && REG_P (SET_DEST (set)));
-}
-
-/* Matches an addi:
-   (set (reg:DI rd) (plus:SI (reg:SI rs1) (const_int imm))) */
-
-static bool
-riscv_set_is_addi (rtx set)
-{
-  return (GET_CODE (SET_SRC (set)) == PLUS
-	  && REG_P (XEXP (SET_SRC (set), 0))
-	  && CONST_INT_P (XEXP (SET_SRC (set), 1))
-	  && REG_P (SET_DEST (set)));
-}
-
-/* Matches an add.uw:
-  (set (reg:DI rd)
-    (plus:DI (zero_extend:DI (reg:SI rs1)) (reg:DI rs2))) */
-
-static bool
-riscv_set_is_adduw (rtx set)
-{
-  return (GET_CODE (SET_SRC (set)) == PLUS
-	  && GET_CODE (XEXP (SET_SRC (set), 0)) == ZERO_EXTEND
-	  && REG_P (XEXP (XEXP (SET_SRC (set), 0), 0))
-	  && REG_P (XEXP (SET_SRC (set), 1))
-	  && REG_P (SET_DEST (set)));
-}
-
-/* Matches a shNadd:
-  (set (reg:DI rd)
-       (plus:DI (ashift:DI (reg:DI rs1) (const_int N)) (reg:DI rS2)) */
-
-static bool
-riscv_set_is_shNadd (rtx set)
-{
-  return (GET_CODE (SET_SRC (set)) == PLUS
-	  && GET_CODE (XEXP (SET_SRC (set), 0)) == ASHIFT
-	  && REG_P (XEXP (XEXP (SET_SRC (set), 0), 0))
-	  && CONST_INT_P (XEXP (XEXP (SET_SRC (set), 0), 1))
-	  && (INTVAL (XEXP (XEXP (SET_SRC (set), 0), 1)) == 1
-	      || INTVAL (XEXP (XEXP (SET_SRC (set), 0), 1)) == 2
-	      || INTVAL (XEXP (XEXP (SET_SRC (set), 0), 1)) == 3)
-	  && REG_P (SET_DEST (set)));
-}
-
-/* Matches a shNadd.uw:
-  (set (reg:DI rd)
-       (plus:DI (and:DI (ashift:DI (reg:DI rs1) (const_int N))
-			(const_int N))
-		(reg:DI rs2)) */
-
-static bool
-riscv_set_is_shNadduw (rtx set)
-{
-  return (GET_CODE (SET_SRC (set)) == PLUS
-	  && GET_CODE (XEXP (SET_SRC (set), 0)) == AND
-	  && GET_CODE (XEXP (XEXP (SET_SRC (set), 0), 0)) == ASHIFT
-	  && REG_P (XEXP (XEXP (XEXP (SET_SRC (set), 0), 0), 0))
-	  && CONST_INT_P (XEXP (XEXP (XEXP (SET_SRC (set), 0), 0), 1))
-	  && (INTVAL (XEXP (XEXP (XEXP (SET_SRC (set), 0), 0), 1)) == 1
-	      || INTVAL (XEXP (XEXP (XEXP (SET_SRC (set), 0), 0), 1)) == 2
-	      || INTVAL (XEXP (XEXP (XEXP (SET_SRC (set), 0), 0), 1)) == 3)
-	  && REG_P (SET_DEST (set)));
-}
-
-/* Implement TARGET_SCHED_MACRO_FUSION_PAIR_P.  Return true if PREV and CURR
-   should be kept together during scheduling.  */
-
-static bool
-riscv_macro_fusion_pair_p (rtx_insn *prev, rtx_insn *curr)
-{
-  /* If fusion is not enabled, then there's nothing to do.  */
-  if (!riscv_macro_fusion_p ())
-    return false;
-
-  /* If PREV is already marked as fused, then we can't fuse CURR with PREV
-     and if we were to fuse them we'd end up with a blob of insns that
-     essentially are an atomic unit which is bad for scheduling.  */
-  if (SCHED_GROUP_P (prev))
-    return false;
-
-  rtx prev_set = single_set (prev);
-  rtx curr_set = single_set (curr);
-  /* prev and curr are simple SET insns i.e. no flag setting or branching.  */
-  bool simple_sets_p = prev_set && curr_set && !any_condjump_p (curr);
-  bool sched1 = can_create_pseudo_p ();
-
-  unsigned int prev_dest_regno = (prev_set && REG_P (SET_DEST (prev_set))
-				  ? REGNO (SET_DEST (prev_set))
-				  : FIRST_PSEUDO_REGISTER);
-  unsigned int curr_dest_regno = (curr_set && REG_P (SET_DEST (curr_set))
-				  ? REGNO (SET_DEST (curr_set))
-				  : FIRST_PSEUDO_REGISTER);
-
-  if (simple_sets_p
-      && (riscv_fusion_enabled_p (RISCV_FUSE_ZEXTW)
-	  || riscv_fusion_enabled_p (RISCV_FUSE_ZEXTWS))
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (slli) == (set (reg:DI rD)
-			       (ashift:DI (reg:DI rS) (const_int 32)))
-	   curr (slri) == (set (reg:DI rD)
-			       (lshiftrt:DI (reg:DI rD) (const_int <shift>)))
-	 with <shift> being either 32 for FUSE_ZEXTW, or
-			 `less than 32 for FUSE_ZEXTWS. */
-
-      if (GET_CODE (SET_SRC (prev_set)) == ASHIFT
-	  && GET_CODE (SET_SRC (curr_set)) == LSHIFTRT
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == curr_dest_regno
-	  && CONST_INT_P (XEXP (SET_SRC (prev_set), 1))
-	  && CONST_INT_P (XEXP (SET_SRC (curr_set), 1))
-	  && INTVAL (XEXP (SET_SRC (prev_set), 1)) == 32
-	  && ((INTVAL (XEXP (SET_SRC (curr_set), 1)) == 32
-	       && riscv_fusion_enabled_p (RISCV_FUSE_ZEXTW) )
-	      || (INTVAL (XEXP (SET_SRC (curr_set), 1)) < 32
-		  && riscv_fusion_enabled_p (RISCV_FUSE_ZEXTWS))))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_ZEXTWS\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_ZEXTH)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (slli) == (set (reg:DI rD)
-			       (ashift:DI (reg:DI rS) (const_int 48)))
-	   curr (slri) == (set (reg:DI rD)
-			       (lshiftrt:DI (reg:DI rD) (const_int 48))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == ASHIFT
-	  && GET_CODE (SET_SRC (curr_set)) == LSHIFTRT
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == curr_dest_regno
-	  && CONST_INT_P (XEXP (SET_SRC (prev_set), 1))
-	  && CONST_INT_P (XEXP (SET_SRC (curr_set), 1))
-	  && INTVAL (XEXP (SET_SRC (prev_set), 1)) == 48
-	  && INTVAL (XEXP (SET_SRC (curr_set), 1)) == 48)
-	{
-	  if (dump_file)
-	    fprintf (dump_file,"RISCV_FUSE_ZEXTH\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_LDINDEXED)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (add) == (set (reg:DI rD)
-			      (plus:DI (reg:DI rS1) (reg:DI rS2))
-	   curr (ld)  == (set (reg:DI rD)
-			      (mem:DI (reg:DI rD))) */
-
-      if (MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno
-	  && GET_CODE (SET_SRC (prev_set)) == PLUS
-	  && REG_P (XEXP (SET_SRC (prev_set), 0))
-	  && REG_P (XEXP (SET_SRC (prev_set), 1)))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LDINDEXED\n");
-	  return true;
-	}
-
-      /* We are trying to match the following:
-	   prev (add) == (set (reg:DI rD)
-			      (plus:DI (reg:DI rS1) (reg:DI rS2)))
-	   curr (lw)  == (set (any_extend:DI (mem:SUBX (reg:DI rD)))) */
-
-      if ((GET_CODE (SET_SRC (curr_set)) == SIGN_EXTEND
-	   || (GET_CODE (SET_SRC (curr_set)) == ZERO_EXTEND))
-	  && MEM_P (XEXP (SET_SRC (curr_set), 0))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && REG_P (XEXP (XEXP (SET_SRC (curr_set), 0), 0))
-	  && REGNO (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == prev_dest_regno
-	  && GET_CODE (SET_SRC (prev_set)) == PLUS
-	  && REG_P (XEXP (SET_SRC (prev_set), 0))
-	  && REG_P (XEXP (SET_SRC (prev_set), 1)))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LDINDEXED\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_EXPANDED_LD)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* For the "expanded add/load fusion" family we have 2 main
-	 categories: memory loads with displacement (i.e. with imm offset)
-	 and loads without displacement (i.e. with offset = x0).
-
-	 For loads without displacement we'll need:
-	 - add + ld (done in RISCV_FUSE_LDINDEXED)
-	 - addi + ld (done in RISCV_FUSE_LDPREINCREMENT)
-	 - shNadd + ld
-	 - add.uw + lw
-	 - shNadd.uw + lw
-
-	 For loads with displacement/immediates:
-	 with lw with immediate):
-	 - add + ld with displacement
-	 - addi + ld with displacement
-	 - shNadd + ld with displacement
-	 - add.uw + lw with displacement
-	 - shNadd.uw + lw with displacement */
-
-      /* We're trying to match a curr_set ld with displacement:
-	  prev (add|addi) = (set (reg:DI rd) (...))
-	  curr (ld)  == (set (reg:DI rD)
-		(mem:DI (plus:DI (reg:DI rD) (const_int IMM12)))) */
-      if (MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && GET_CODE (XEXP (SET_SRC (curr_set), 0)) == PLUS
-	  && REG_P (XEXP (XEXP (SET_SRC (curr_set), 0), 0))
-	  && REGNO (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == prev_dest_regno)
-	{
-	  if (riscv_set_is_add (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-
-	  if (riscv_set_is_addi (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-
-	  if (riscv_set_is_shNadd (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-	}
-
-      /* We're trying to match a ld without displacement:
-	  prev (addi|shNadd) = (reg:DI rD) (...))
-	  curr (ld)  == (set (reg:DI rD)
-			     (mem:DI (reg:DI rD))) */
-      if (MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno)
-	{
-	  if (riscv_set_is_addi (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-
-	  if (riscv_set_is_shNadd (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-	}
-
-      /* We're trying to match a curr_set lw with displacement:
-	  prev (add.uw|shNadd.uw) = (set (reg:DI rd) (...))
-	  curr (lw)  == (set (reg:DI rd)
-		(any_extend:DI (mem:SUBX (plus:DI ((reg:DI rd)
-						   (const_int IMM)))) */
-      if ((GET_CODE (SET_SRC (curr_set)) == SIGN_EXTEND
-	   || (GET_CODE (SET_SRC (curr_set)) == ZERO_EXTEND))
-	  && MEM_P (XEXP (SET_SRC (curr_set), 0))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && GET_CODE (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == PLUS
-	  && REG_P (XEXP (XEXP (XEXP (SET_SRC (curr_set), 0), 0), 0))
-	  && (REGNO (XEXP (XEXP (XEXP (SET_SRC (curr_set), 0), 0), 0))
-	      == prev_dest_regno))
-	{
-	  if (riscv_set_is_adduw (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-
-	  if (riscv_set_is_shNadduw (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-	}
-
-      /* We're trying to match a curr_set lw without displacement:
-	  prev (add.uw|shNadd.uw) = (set (reg:DI rd) (...))
-	  curr (ld|lh|lw)  == (set (reg:DI rd)
-		(any_extend:DI (mem:SUBX (reg:DI rsd)))) */
-      if ((GET_CODE (SET_SRC (curr_set)) == SIGN_EXTEND
-	   || (GET_CODE (SET_SRC (curr_set)) == ZERO_EXTEND))
-	  && MEM_P (XEXP (SET_SRC (curr_set), 0))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && REG_P (XEXP (XEXP (SET_SRC (curr_set), 0), 0))
-	  && REGNO (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == prev_dest_regno)
-	{
-	  if (riscv_set_is_adduw (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-
-	  if (riscv_set_is_shNadduw (prev_set))
-	    {
-	      if (dump_file)
-		fprintf (dump_file, "RISCV_FUSE_EXPANDED_LD\n");
-	      return true;
-	    }
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_LDPREINCREMENT)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (add) == (set (reg:DI rS)
-			      (plus:DI (reg:DI rS) (const_int))
-	   curr (ld)  == (set (reg:DI rD)
-			      (mem:DI (reg:DI rS))) */
-
-      if (MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno
-	  && GET_CODE (SET_SRC (prev_set)) == PLUS
-	  && REG_P (XEXP (SET_SRC (prev_set), 0))
-	  && CONST_INT_P (XEXP (SET_SRC (prev_set), 1)))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LDPREINCREMENT\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_LUI_ADDI)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (lui)  == (set (reg:DI rD) (const_int UPPER_IMM_20))
-	   curr (addi) == (set (reg:DI rD)
-			       (plus:DI (reg:DI rD) (const_int IMM12))) */
-
-      if ((GET_CODE (SET_SRC (curr_set)) == LO_SUM
-	   || (GET_CODE (SET_SRC (curr_set)) == PLUS
-	       && CONST_INT_P (XEXP (SET_SRC (curr_set), 1))
-	       && SMALL_OPERAND (INTVAL (XEXP (SET_SRC (curr_set), 1)))))
-	  && (GET_CODE (SET_SRC (prev_set)) == HIGH
-	      || (CONST_INT_P (SET_SRC (prev_set))
-		  && LUI_OPERAND (INTVAL (SET_SRC (prev_set))))))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LUI_ADDI\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_AUIPC_ADDI)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (auipc) == (set (reg:DI rD) (unspec:DI [...] UNSPEC_AUIPC))
-	   curr (addi)  == (set (reg:DI rD)
-				(plus:DI (reg:DI rD) (const_int IMM12)))
-	 and
-	   prev (auipc) == (set (reg:DI rD) (unspec:DI [...] UNSPEC_AUIPC))
-	   curr (addi)  == (set (reg:DI rD)
-				(lo_sum:DI (reg:DI rD) (const_int IMM12))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == UNSPEC
-	  && XINT (SET_SRC (prev_set), 1) == UNSPEC_AUIPC
-	  && (GET_CODE (SET_SRC (curr_set)) == LO_SUM
-	      || (GET_CODE (SET_SRC (curr_set)) == PLUS
-		  && CONST_INT_P (XEXP (SET_SRC (curr_set), 1))
-		  && SMALL_OPERAND (INTVAL (XEXP (SET_SRC (curr_set), 1))))))
-
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_AUIPC_ADDI\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_LUI_LD)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (lui)  == (set (reg:DI rD) (const_int UPPER_IMM_20))
-	   curr (ld)  == (set (reg:DI rD)
-			      (mem:DI (plus:DI (reg:DI rD) (const_int IMM12)))) */
-
-      /* A LUI_OPERAND accepts (const_int 0), but we won't emit that as LUI.  So
-	 reject that case explicitly.  */
-      if (CONST_INT_P (SET_SRC (prev_set))
-	  && SET_SRC (prev_set) != CONST0_RTX (GET_MODE (SET_DEST (prev_set)))
-	  && LUI_OPERAND (INTVAL (SET_SRC (prev_set)))
-	  && MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && GET_CODE (XEXP (SET_SRC (curr_set), 0)) == PLUS
-	  && REG_P (XEXP (XEXP (SET_SRC (curr_set), 0), 0))
-	  && REGNO (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == prev_dest_regno)
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LUI_LD\n");
-	  return true;
-	}
-
-      if (GET_CODE (SET_SRC (prev_set)) == HIGH
-	  && MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && GET_CODE (XEXP (SET_SRC (curr_set), 0)) == LO_SUM
-	  && REG_P (XEXP (XEXP (SET_SRC (curr_set), 0), 0))
-	  && REGNO (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == prev_dest_regno)
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LUI_LD\n");
-	  return true;
-	}
-
-      if (GET_CODE (SET_SRC (prev_set)) == HIGH
-	  && (GET_CODE (SET_SRC (curr_set)) == SIGN_EXTEND
-	      || GET_CODE (SET_SRC (curr_set)) == ZERO_EXTEND)
-	  && MEM_P (XEXP (SET_SRC (curr_set), 0))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && (GET_CODE (XEXP (XEXP (SET_SRC (curr_set), 0), 0)) == LO_SUM
-	      && REG_P (XEXP (XEXP (XEXP (SET_SRC (curr_set), 0), 0), 0))
-	      && (REGNO (XEXP (XEXP (XEXP (SET_SRC (curr_set), 0), 0), 0))
-		  == prev_dest_regno)))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_LUI_LD\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_AUIPC_LD)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (auipc) == (set (reg:DI rD) (unspec:DI [...] UNSPEC_AUIPC))
-	   curr (ld)  == (set (reg:DI rD)
-			      (mem:DI (plus:DI (reg:DI rD) (const_int IMM12)))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == UNSPEC
-	  && XINT (prev_set, 1) == UNSPEC_AUIPC
-	  && MEM_P (SET_SRC (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && GET_CODE (XEXP (SET_SRC (curr_set), 0)) == PLUS)
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_AUIPC_LD\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_CACHE_ALIGNED_STD))
-    {
-      /* We are trying to match the following:
-	   prev (sd) == (set (mem (plus (reg sp|fp) (const_int)))
-			      (reg rS1))
-	   curr (sd) == (set (mem (plus (reg sp|fp) (const_int)))
-			      (reg rS2)) */
-
-      if (MEM_P (SET_DEST (prev_set))
-	  && MEM_P (SET_DEST (curr_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  /* We can probably relax this condition.  The documentation is a bit
-	     unclear about sub-word cases.  So we just model DImode for now.  */
-	  && GET_MODE (SET_DEST (curr_set)) == DImode
-	  && GET_MODE (SET_DEST (prev_set)) == DImode)
-	{
-	  rtx base_prev, base_curr, offset_prev, offset_curr;
-
-	  extract_base_offset_in_addr (SET_DEST (prev_set), &base_prev, &offset_prev);
-	  extract_base_offset_in_addr (SET_DEST (curr_set), &base_curr, &offset_curr);
-
-	  /* Proceed only if we find both bases, both bases are register and
-	     bases are the same register.  */
-	  if (base_prev != NULL_RTX && base_curr != NULL_RTX
-	      && REG_P (base_prev) && REG_P (base_curr)
-	      && REGNO (base_prev) != REGNO (base_curr)
-	      /* The alignment of hte base pointer is more useful than the
-		 alignment of the memory reference for determining if we're
-		 on opposite sides of a cache line.  */
-	      && REGNO_POINTER_ALIGN (ORIGINAL_REGNO (base_prev)) >= 128)
-	    {
-	      /* The two stores must be contained within opposite halves of the
-		 same 16 byte aligned block of memory.  We know the pointer
-		 has suitable alignment, so we just need to check the offsets
-		 of the two stores for suitable alignment.  */
-
-	      /* Get the smaller offset into OFFSET_PREV.  */
-	      if (INTVAL (offset_prev) > INTVAL (offset_curr))
-		std::swap (offset_prev, offset_curr);
-
-	      /* We have a match if the smaller offset (OFFSET_PREV) is 16
-		 byte aligned and the higher offset is 8 bytes more than the
-		 lower offset.  */
-	      if ((INTVAL (offset_prev) % 16) == 0
-		  && (INTVAL (offset_prev) + 8 == INTVAL (offset_curr)))
-		{
-		  if (dump_file)
-		    fprintf (dump_file, "RISCV_FUSE_ALIGNED_STD\n");
-		  return true;
-		}
-	    }
-	}
-    }
-
-  /* More general form of the RISCV_FUSE_CACHE_ALIGNED_STD.  The
-     major difference is the dependency on the stores being opposite
-     halves of a cache line is dropped.  Instead the lowest address
-     needs 2X the alignment of the object and the higher address
-     immediately followed the first object.  */
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_ALIGNED_STD))
-    {
-      /* We are trying to match the following:
-	prev (sd) == (set (mem (plus (reg rS1) (const_int)))
-			  (reg rS2))
-	curr (sd) == (set (mem (plus (reg rS1) (const_int)))
-			  (reg rS3)) */
-
-      if (MEM_P (SET_DEST (prev_set))
-	  && SCALAR_INT_MODE_P (GET_MODE (SET_DEST (curr_set)))
-	  && MEM_P (SET_DEST (curr_set))
-	  /* Stores must have the same width */
-	  && GET_MODE (SET_DEST (curr_set)) == GET_MODE (SET_DEST (prev_set)))
-	{
-	  rtx base_prev, base_curr, offset_prev, offset_curr;
-	  unsigned mode_size;
-
-	  extract_base_offset_in_addr (SET_DEST (prev_set),
-				       &base_prev, &offset_prev);
-	  extract_base_offset_in_addr (SET_DEST (curr_set),
-				       &base_curr, &offset_curr);
-
-	  /* Proceed only if we find both bases, both bases
-	     are registers and bases are the same register.  */
-	  if (base_prev != NULL_RTX && base_curr != NULL_RTX
-	      && REG_P (base_prev) && REG_P (base_curr)
-	      && REGNO (base_prev) == REGNO (base_curr))
-	    {
-	      machine_mode mode = GET_MODE (SET_DEST (curr_set));
-	      mode_size = estimated_poly_value (GET_MODE_SIZE (mode));
-
-	      HOST_WIDE_INT offset_prev_int = INTVAL (offset_prev);
-	      HOST_WIDE_INT offset_curr_int = INTVAL (offset_curr);
-
-	      /* Get the smaller offset into OFFSET_PREV_INT.  */
-	      if (offset_prev_int > offset_curr_int)
-		std::swap (offset_prev_int, offset_curr_int);
-
-	      /* We've normalized, so we need to check that the lower
-		 address is aligned to 2X the size of the object.  The
-		 higher address must be the lower address plus the
-		 size of the object.  */
-	      if (((offset_prev_int % (2 * mode_size)) == 0)
-		  && offset_prev_int + mode_size == offset_curr_int)
-		{
-		  if (dump_file)
-		    fprintf (dump_file, "RISCV_FUSE_ALIGNED_STD\n");
-		  return true;
-		}
-	    }
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_BFEXT)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	   prev (slli) == (set (reg:DI rD)
-			       (ashift:DI (reg:DI rS) (const_int)))
-	   curr (srli) == (set (reg:DI rD)
-			       (lshiftrt:DI (reg:DI rD) (const_int))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == ASHIFT
-	  && (GET_CODE (SET_SRC (curr_set)) == LSHIFTRT
-	      || GET_CODE (SET_SRC (curr_set)) == ASHIFTRT)
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno
-	  && CONST_INT_P (XEXP (SET_SRC (prev_set), 1))
-	  && CONST_INT_P (XEXP (SET_SRC (curr_set), 1)))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_BFEXT\n");
-	  return true;
-	}
-    }
-
-  if (simple_sets_p && riscv_fusion_enabled_p (RISCV_FUSE_B_ALUI)
-      && (sched1 || prev_dest_regno == curr_dest_regno))
-    {
-      /* We are trying to match the following:
-	  prev (orc.b) == (set (reg rD)
-				(unspec (reg rS1)))
-	  curr (not) == (set (reg rD2) (not (reg rD))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == UNSPEC
-	  && GET_CODE (SET_SRC (curr_set)) == NOT
-	  && XINT (SET_SRC (prev_set), 1) == UNSPEC_ORC_B
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno)
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_B_ALUI\n");
-	  return true;
-	}
-
-      /* We are trying to match the following:
-	  prev (ctz) == (set (reg rD) (ctz (reg rS1)))
-	  curr (andi) == (set (reg rD)
-				(and (reg rD) (const_int 63))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == CTZ
-	  && GET_CODE (SET_SRC (curr_set)) == AND
-	  && CONST_INT_P (XEXP (SET_SRC (curr_set), 1))
-	  && INTVAL (XEXP (SET_SRC (curr_set), 1)) == 63
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno)
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_B_ALUI\n");
-	  return true;
-	}
-
-      /* We are trying to match the following:
-	  prev (sub) == (set (reg rD)
-				(minus (const_int 0) (reg rS2))
-	  curr (max) == (set (reg rD)
-				(smax (reg rD) (reg rS2))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == MINUS
-	  && (XEXP (SET_SRC (prev_set), 0)
-	      == CONST0_RTX (GET_MODE (SET_SRC (prev_set))))
-	  && CONST_INT_P (XEXP (SET_SRC (prev_set), 0))
-	  && GET_CODE (SET_SRC (curr_set)) == SMAX
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno
-	  && REG_P (XEXP (SET_SRC (prev_set), 1))
-	  && REG_P (XEXP (SET_SRC (curr_set), 1))
-	  && (REGNO (XEXP (SET_SRC (prev_set), 1))
-	      == REGNO (XEXP (SET_SRC (curr_set), 1))))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_B_ALUI\n");
-	  return true;
-	}
-
-      /* We are trying to match the following:
-	  prev (neg) == (set (reg rD) (neg (reg rS1)))
-	  curr (max) == (set (reg rD)
-				(smax (reg rD) (reg rS1))) */
-
-      if (GET_CODE (SET_SRC (prev_set)) == NEG
-	  && GET_CODE (SET_SRC (curr_set)) == SMAX
-	  && REG_P (SET_DEST (prev_set))
-	  && REG_P (SET_DEST (curr_set))
-	  && REG_P (XEXP (SET_SRC (curr_set), 0))
-	  && REGNO (XEXP (SET_SRC (curr_set), 0)) == prev_dest_regno
-	  && REG_P (XEXP (SET_SRC (prev_set), 0))
-	  && REG_P (XEXP (SET_SRC (curr_set), 1))
-	  && (REGNO (XEXP (SET_SRC (prev_set), 0))
-	      == REGNO (XEXP (SET_SRC (curr_set), 1))))
-	{
-	  if (dump_file)
-	    fprintf (dump_file, "RISCV_FUSE_B_ALUI\n");
-	  return true;
-	}
-    }
-
-  if (riscv_microarchitecture == arcv_rpx100
-      && arcv_macro_bonded_mul_pair_p(prev, curr))
-    return true;
-
-  if (TARGET_ARCV_FUSION)
-    return arcv_macro_fusion_pair_p(prev, curr);
-
-  return false;
-}
-
-static void
-riscv_sched_fusion_priority (rtx_insn *insn, int max_pri, int *fusion_pri,
-			     int *pri)
+/* Implement TARGET_SCHED_REORDER2.  */
+
+static int
+riscv_sched_reorder2 (FILE *file, int verbose, rtx_insn **ready,
+		      int *nreadyp, int)
 {
   if (TARGET_ARCV_FUSION)
-    {
-      arcv_sched_fusion_priority (insn, max_pri, fusion_pri, pri);
-      return;
-    }
+    return arcv_sched_reorder2 (ready, nreadyp);
 
-  /* Default priority.  */
-  *pri = max_pri - 1;
-  *fusion_pri = max_pri - 1;
+  if (riscv_cached_can_issue_more > 0)
+    riscv_sched_reorder_fusion (file, verbose, ready, *nreadyp);
+  return riscv_cached_can_issue_more;
+}
+
+/* Return the set of fusible operations for the current tune.  */
+
+unsigned HOST_WIDE_INT
+riscv_get_fusible_ops (void)
+{
+  return tune_param->fusible_ops;
 }
 
 /* Adjust the cost/latency of instructions for scheduling.
@@ -12416,12 +11790,13 @@ riscv_sched_fusion_priority (rtx_insn *insn, int max_pri, int *fusion_pri,
    eight times more execution cycles than the same insn with LMUL == 1.
    As this may cause very high latencies which lead to scheduling artifacts
    we currently only perform the adjustment when -madjust-lmul-cost is given.
+   The ARC-V RHX-100 has its own adjustment, see arcv_sched_adjust_cost.
    */
 static int
-riscv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn, int cost,
-			 unsigned int)
+riscv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn,
+			 int cost, unsigned int)
 {
-  /* Use ARCV-specific cost adjustment for RHX-100.  */
+  /* Use ARCV-specific cost adjustment for the ARC-V fusion cores.  */
   if (TARGET_ARCV_FUSION)
     return arcv_sched_adjust_cost (insn, dep_type, dep_insn, cost);
 
@@ -12483,27 +11858,6 @@ riscv_sched_adjust_cost (rtx_insn *insn, int dep_type, rtx_insn *dep_insn, int c
   return new_cost;
 }
 
-/* Implement TARGET_SCHED_CAN_SPECULATE_INSN hook.  Return true if insn can
-   can be scheduled for speculative execution.  Reject vsetvl instructions to
-   prevent the scheduler from hoisting them out of basic blocks without
-   checking for data dependencies PR117974.  */
-static bool
-riscv_sched_can_speculate_insn (rtx_insn *insn)
-{
-  /* Gate speculative scheduling of vsetvl instructions behind tune param.  */
-  if (tune_param->speculative_sched_vsetvl)
-    return true;
-
-  switch (get_attr_type (insn))
-    {
-      case TYPE_VSETVL:
-      case TYPE_VSETVL_PRE:
-	return false;
-      default:
-	return true;
-    }
-}
-
 /* Implement TARGET_SCHED_ADJUST_PRIORITY hook.  */
 
 static int
@@ -12515,19 +11869,25 @@ riscv_sched_adjust_priority (rtx_insn *insn, int priority)
   return priority;
 }
 
-/* Implement TARGET_SCHED_REORDER2 hook.  */
-
-static int
-riscv_sched_reorder2 (FILE *file ATTRIBUTE_UNUSED,
-		      int verbose ATTRIBUTE_UNUSED,
-		      rtx_insn **ready,
-		      int *n_readyp,
-		      int clock ATTRIBUTE_UNUSED)
+/* Implement TARGET_SCHED_CAN_SPECULATE_INSN hook.  Return true if insn
+   can be scheduled for speculative execution.  Reject vsetvl instructions to
+   prevent the scheduler from hoisting them out of basic blocks without
+   checking for data dependencies PR117974.  */
+static bool
+riscv_sched_can_speculate_insn (rtx_insn *insn)
 {
-  if (TARGET_ARCV_FUSION)
-    return arcv_sched_reorder2 (ready, n_readyp);
+  /* Gate speculative scheduling of vsetvl instructions behind tune param.  */
+  if (tune_param->speculative_sched_vsetvl ())
+    return true;
 
-  return 0;
+  switch (get_attr_type (insn))
+    {
+      case TYPE_VSETVL:
+      case TYPE_VSETVL_PRE:
+	return false;
+      default:
+	return true;
+    }
 }
 
 /* Auxiliary function to emit RISC-V ELF attribute. */
@@ -12981,14 +12341,14 @@ riscv_override_options_internal (struct gcc_options *opts)
      for size.  For architectures that trap and emulate unaligned accesses,
      the performance cost is too great, even for -Os.  Similarly, if
      -m[no-]strict-align is left unspecified, heed -mtune's advice.  */
-  riscv_slow_unaligned_access_p = (cpu->tune_param->slow_unaligned_access
+  riscv_slow_unaligned_access_p = (cpu->tune_param->slow_unaligned_access ()
 				   || TARGET_STRICT_ALIGN);
 
   /* By default, when -mno-vector-strict-align is not specified, do not allow
      unaligned vector memory accesses except if -mtune's setting explicitly
      allows it.  */
   riscv_vector_unaligned_access_p = opts->x_rvv_vector_strict_align == 0
-    || cpu->tune_param->vector_unaligned_access;
+    || cpu->tune_param->vector_unaligned_access ();
 
   /* Make a note if user explicitly passed -mstrict-align for later
      builtin macro generation.  Can't use target_flags_explicitly since
@@ -12996,7 +12356,7 @@ riscv_override_options_internal (struct gcc_options *opts)
   riscv_user_wants_strict_align = TARGET_STRICT_ALIGN_OPTS_P (opts);
 
   if ((target_flags_explicit & MASK_STRICT_ALIGN) == 0
-      && cpu->tune_param->slow_unaligned_access)
+      && cpu->tune_param->slow_unaligned_access ())
     opts->x_target_flags |= MASK_STRICT_ALIGN;
 
   /* If the user hasn't specified a branch cost, use the processor's
@@ -13041,9 +12401,8 @@ riscv_override_options_internal (struct gcc_options *opts)
     }
 
   /* Enable advanced fusion for the ARC-V cores that support it unless
-     explicitly disabled.
-     advanced fusion for rmx500 is turned on by an option.
-   */
+     explicitly disabled.  For the RMX-500 it has to be enabled
+     explicitly.  */
   if ((riscv_microarchitecture == arcv_rhx100
        || riscv_microarchitecture == arcv_rpx100
        || riscv_microarchitecture == arcv_rmx700)
@@ -13772,7 +13131,7 @@ riscv_slow_unaligned_access (machine_mode mode, unsigned int)
 static bool
 riscv_overlap_op_by_pieces (void)
 {
-  return tune_param->overlap_op_by_pieces;
+  return tune_param->overlap_op_by_pieces ();
 }
 
 /* Implement TARGET_CAN_CHANGE_MODE_CLASS.  */
@@ -14663,7 +14022,7 @@ riscv_lshift_subword (machine_mode mode ATTRIBUTE_UNUSED, rtx value, rtx shift,
 bool
 strided_load_broadcast_p ()
 {
-  return tune_param->use_zero_stride_load;
+  return tune_param->use_zero_stride_load ();
 }
 
 /* Return TRUE if we should use the tail agnostic and mask agnostic policies for
@@ -14672,7 +14031,7 @@ strided_load_broadcast_p ()
 bool
 riscv_prefer_agnostic_p ()
 {
-  return tune_param->prefer_agnostic;
+  return tune_param->prefer_agnostic ();
 }
 
 /* Return TRUE if we should use the divmod expander, FALSE otherwise.  This
@@ -14682,7 +14041,7 @@ riscv_prefer_agnostic_p ()
 bool
 riscv_use_divmod_expander (void)
 {
-  return tune_param->use_divmod_expansion;
+  return tune_param->use_divmod_expansion ();
 }
 
 /* Implement TARGET_VECTORIZE_PREFERRED_SIMD_MODE.  */
@@ -17487,17 +16846,17 @@ riscv_prefetch_cookie (rtx hint, rtx locality)
 #undef  TARGET_SCHED_REORDER
 #define TARGET_SCHED_REORDER riscv_sched_reorder
 
+#undef TARGET_SCHED_REORDER2
+#define TARGET_SCHED_REORDER2 riscv_sched_reorder2
+
 #undef  TARGET_SCHED_ADJUST_COST
 #define TARGET_SCHED_ADJUST_COST riscv_sched_adjust_cost
-
-#undef TARGET_SCHED_CAN_SPECULATE_INSN
-#define TARGET_SCHED_CAN_SPECULATE_INSN riscv_sched_can_speculate_insn
 
 #undef  TARGET_SCHED_ADJUST_PRIORITY
 #define TARGET_SCHED_ADJUST_PRIORITY riscv_sched_adjust_priority
 
-#undef  TARGET_SCHED_REORDER2
-#define TARGET_SCHED_REORDER2 riscv_sched_reorder2
+#undef TARGET_SCHED_CAN_SPECULATE_INSN
+#define TARGET_SCHED_CAN_SPECULATE_INSN riscv_sched_can_speculate_insn
 
 #undef TARGET_FUNCTION_OK_FOR_SIBCALL
 #define TARGET_FUNCTION_OK_FOR_SIBCALL riscv_function_ok_for_sibcall

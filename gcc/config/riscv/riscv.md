@@ -700,7 +700,7 @@
 ;; Is copying of this instruction disallowed?
 (define_attr "cannot_copy" "no,yes" (const_string "no"))
 
-;; Multiply part attribute to distinguish mul (low) from mulh/mulhu/mulhsu (high)
+;; Multiply part attribute distinguishes mul (low) from mulh/mulhu/mulhsu (high)
 (define_attr "mul_part" "low,high"
   (const_string "low"))
 
@@ -3243,30 +3243,26 @@
 ;; * Single-bit extraction (SFB)
 ;; * Extraction instruction th.ext(u) (XTheadBb)
 ;; * lshrsi3_extend_2 (see above)
-;; * Zero extraction fusion (ARC-V)
 (define_insn_and_split "*<any_extract:optab><GPR:mode>3"
   [(set (match_operand:GPR 0 "register_operand" "=r")
 	 (any_extract:GPR
        (match_operand:GPR 1 "register_operand" " r")
        (match_operand     2 "const_int_operand")
-       (match_operand     3 "const_int_operand")))
-   (clobber (match_scratch:GPR  4 "=&r"))]
+       (match_operand     3 "const_int_operand")))]
   "!((TARGET_ZBS || TARGET_XTHEADBS || TARGET_ZICOND
       || TARGET_XVENTANACONDOPS || TARGET_SFB_ALU)
      && (INTVAL (operands[2]) == 1))
    && !TARGET_XTHEADBB
    && !TARGET_XANDESPERF
-   && !(TARGET_ARCV_FUSION
-	&& <any_extract:is_zero_extract>)
    && !(TARGET_64BIT
         && (INTVAL (operands[3]) > 0)
         && (INTVAL (operands[2]) + INTVAL (operands[3]) == 32))"
   "#"
   "&& reload_completed"
-  [(set (match_dup 4)
+  [(set (match_dup 0)
      (ashift:GPR (match_dup 1) (match_dup 2)))
    (set (match_dup 0)
-     (<extract_shift>:GPR (match_dup 4) (match_dup 3)))]
+     (<extract_shift>:GPR (match_dup 0) (match_dup 3)))]
 {
   int regbits = GET_MODE_BITSIZE (GET_MODE (operands[0])).to_constant ();
   int sizebits = INTVAL (operands[2]);
@@ -4810,63 +4806,7 @@
 	  (mult:SI (sign_extend:SI (match_operand:HI 1 "register_operand"))
 		   (sign_extend:SI (match_operand:HI 2 "register_operand")))
 	  (match_operand:SI 3 "register_operand")))]
-  "(TARGET_XTHEADMAC || (TARGET_ARCV_ADVANCED_FUSION
-			&& (TARGET_ZMMUL || TARGET_MUL)))"
-  {
-    if (TARGET_ARCV_ADVANCED_FUSION)
-      {
-	rtx tmp0 = gen_reg_rtx (SImode), tmp1 = gen_reg_rtx (SImode);
-	emit_insn (gen_extendhisi2 (tmp0, operands[1]));
-	emit_insn (gen_extendhisi2 (tmp1, operands[2]));
-
-	if (TARGET_64BIT)
-	  {
-	    rtx op0 = gen_reg_rtx (DImode);
-	    emit_insn (gen_madd_split_fused_extended (op0, tmp0, tmp1, operands[3]));
-	    op0 = gen_lowpart (SImode, op0);
-	    SUBREG_PROMOTED_VAR_P (op0) = 1;
-	    SUBREG_PROMOTED_SET (op0, SRP_SIGNED);
-	    emit_move_insn (operands[0], op0);
-	  }
-	else
-	  {
-	    emit_insn (gen_madd_split_fused (operands[0], tmp0, tmp1, operands[3]));
-	  }
-
-	DONE;
-      }
-  }
-)
-
-(define_expand "umaddhisi4"
-  [(set (match_operand:SI 0 "register_operand")
-	(plus:SI
-	  (mult:SI (zero_extend:SI (match_operand:HI 1 "register_operand"))
-		   (zero_extend:SI (match_operand:HI 2 "register_operand")))
-	  (match_operand:SI 3 "register_operand")))]
-  "TARGET_ARCV_ADVANCED_FUSION
-   && (TARGET_ZMMUL || TARGET_MUL)"
-  {
-    rtx tmp0 = gen_reg_rtx (SImode), tmp1 = gen_reg_rtx (SImode);
-    emit_insn (gen_zero_extendhisi2 (tmp0, operands[1]));
-    emit_insn (gen_zero_extendhisi2 (tmp1, operands[2]));
-
-    if (TARGET_64BIT)
-      {
-	rtx op0 = gen_reg_rtx (DImode);
-	emit_insn (gen_madd_split_fused_extended (op0, tmp0, tmp1, operands[3]));
-	op0 = gen_lowpart (SImode, op0);
-	SUBREG_PROMOTED_VAR_P (op0) = 1;
-	SUBREG_PROMOTED_SET (op0, SRP_SIGNED);
-	emit_move_insn (operands[0], op0);
-      }
-    else
-      {
-	emit_insn (gen_madd_split_fused (operands[0], tmp0, tmp1, operands[3]));
-      }
-
-    DONE;
-  }
+  "TARGET_XTHEADMAC"
 )
 
 (define_expand "msubhisi4"
@@ -4876,54 +4816,6 @@
 	  (mult:SI (sign_extend:SI (match_operand:HI 1 "register_operand"))
 		   (sign_extend:SI (match_operand:HI 2 "register_operand")))))]
   "TARGET_XTHEADMAC"
-)
-
-(define_insn "madd_split_fused"
-  [(set (match_operand:SI 0 "register_operand" "=&r")
-     (plus:SI
-	(mult:SI (match_operand:SI 1 "register_operand" "r")
-		 (match_operand:SI 2 "register_operand" "r"))
-	(match_operand:SI 3 "register_operand" "r")))
-]
-  "TARGET_ARCV_ADVANCED_FUSION
-   && (TARGET_ZMMUL || TARGET_MUL)"
-  {
- return "mul\t%0,%1,%2\n\tadd\t%0,%0,%3";
-  }
-  [(set_attr "type" "imul_fused")]
-)
-
-(define_insn "madd_split_fused_extended"
-  [(set (match_operand:DI 0 "register_operand" "=&r")
-     (sign_extend:DI
-      (plus:SI
-	(mult:SI (match_operand:SI 1 "register_operand" "r")
-		 (match_operand:SI 2 "register_operand" "r"))
-	(match_operand:SI 3 "register_operand" "r"))))
-    ]
-  "TARGET_ARCV_ADVANCED_FUSION
-   && (TARGET_ZMMUL || TARGET_MUL)"
-  {
-   return "mulw\t%0,%1,%2\n\taddw\t%0,%0,%3";
-  }
-  [(set_attr "type" "imul_fused")]
-)
-
-(define_insn "*zero_extract_fused<mode>"
-  [(set (match_operand:X 0 "register_operand" "=r")
-	(zero_extract:X (match_operand:X 1 "register_operand" "r")
-			(match_operand 2 "const_int_operand")
-			(match_operand 3 "const_int_operand")))]
-  "TARGET_ARCV_FUSION
-     && (INTVAL (operands[2]) > 1 || !TARGET_ZBS)"
-  {
-     int amount = INTVAL (operands[2]);
-     int end = INTVAL (operands[3]) + amount;
-     operands[2] = GEN_INT (BITS_PER_WORD - end);
-     operands[3] = GEN_INT (BITS_PER_WORD - amount);
-     return "slli\t%0,%1,%2\n\tsrli\t%0,%0,%3";
-  }
-  [(set_attr "type" "alu_fused")]
 )
 
 ;; String compare with length insn.
@@ -5387,7 +5279,6 @@
 (include "spacemit-x60.md")
 (include "arcv-rmx100.md")
 (include "arcv-rmx500.md")
-(include "arcv-rhx100.md")
-(include "arcv-rpx100.md")
 (include "arcv-udsp.md")
 (include "arcv-apex.md")
+(include "arcv-rhx100.md")
