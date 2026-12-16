@@ -939,27 +939,12 @@ static constexpr struct riscv_tune_param arcv_rmx500_tune_info = {
   9,						/* branch_cost */
   2,						/* memory_cost */
   8,						/* fmv_cost */
-<<<<<<< HEAD
   riscv_tune::features ({feature::use_zero_stride_load,
 			 feature::prefer_agnostic}),
-=======
-  false,					/* slow_unaligned_access */
-  false,					/* vector_unaligned_access */
-  false,					/* use_divmod_expansion */
-  false,					/* overlap_op_by_pieces */
-  true,						/* use_zero_stride_load */
-  false,					/* speculative_sched_vsetvl */
-  (RISCV_FUSE_MULT_ADD | RISCV_FUSE_LI_BRANCH
-   | RISCV_FUSE_ADJACENT_LOAD | RISCV_FUSE_ADJACENT_STORE
-   | RISCV_FUSE_LS_UPDATE | RISCV_FUSE_LUI_ST
-   | RISCV_FUSE_LI_STORE | RISCV_FUSE_BFEXT_SRLI
-   | RISCV_FUSE_LUI_LD_REV),			/* fusible_ops */
-  NULL,						/* vector cost */
-  NULL,						/* function_align */
-  NULL,						/* jump_align */
-  NULL,						/* loop_align */
-  true,						/* prefer-agnostic.  */
->>>>>>> 86ffe43e518 (arcv: fusion support for rmx500)
+  riscv_tune::fuse ({fusion::mult_add, fusion::li_branch,
+		     fusion::adjacent_load, fusion::adjacent_store,
+		     fusion::ls_update, fusion::lui_st, fusion::li_store,
+		     fusion::bfext_srli, fusion::lui_ld_rev}),
 };
 
 /* Costs to use when optimizing for Synopsys RHX-100.  */
