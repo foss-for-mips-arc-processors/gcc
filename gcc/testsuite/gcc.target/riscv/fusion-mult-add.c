@@ -10,4 +10,4 @@ fuse_mult_add_op0 (int a, int b, int c)
   return m + c;
 }
 
-/* { dg-final { scan-rtl-dump "RISCV_FUSE_MULT_ADD" "sched2" } } */
+/* { dg-final { scan-rtl-dump {RISCV_FUSE_MULT_ADD|madd_split_fused} "sched2" } } */
