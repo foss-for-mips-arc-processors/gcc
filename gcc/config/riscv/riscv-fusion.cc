@@ -2033,12 +2033,15 @@ riscv_fuse_logic_logic (rtx_insn *prev, rtx_insn *curr)
      the first register source of CURR is the base register rb
      the source of CURR is not a constant
      for a load, rd1 != rb, rd1 != rd2 and CURR does not read rd1
-     for a store, a second register source of CURR, if any, is rs.
+     for a store, a second register source of CURR, if any, is rs
+     if REVERSE_P, PREV does not mention rd2.
 
-   FP_P selects whether PREV accesses the floating-point register file.  */
+   FP_P selects whether PREV accesses the floating-point register file.
+   REVERSE_P is true if CURR precedes PREV in program order.  */
 
 static bool
-riscv_ls_update_pair_p (rtx_insn *prev, rtx_insn *curr, bool fp_p)
+riscv_ls_update_pair_p (rtx_insn *prev, rtx_insn *curr, bool fp_p,
+			bool reverse_p)
 {
   rtx curr_set;
   if (!riscv_fuse_sets_p (prev, curr, NULL, &curr_set))
@@ -2108,10 +2111,14 @@ riscv_ls_update_pair_p (rtx_insn *prev, rtx_insn *curr, bool fp_p)
   if (base_regno != c_rs1)
     return false;
 
+  rtx c_dest = SET_DEST (curr_set);
+  if (reverse_p && reg_overlap_mentioned_p (c_dest, PATTERN (prev)))
+    return false;
+
   if (mem.type != SCHED_FUSION_ST)
     {
       unsigned int p_rd = riscv_regno (mem.reg);
-      unsigned int c_rd = riscv_regno (SET_DEST (curr_set));
+      unsigned int c_rd = riscv_regno (c_dest);
       return (p_rd != INVALID_REGNUM
 	      && c_rd != INVALID_REGNUM
 	      && p_rd != base_regno
@@ -2233,8 +2240,8 @@ riscv_fuse_adjacent_store (rtx_insn *prev, rtx_insn *curr)
 static bool
 riscv_fuse_ls_update (rtx_insn *prev, rtx_insn *curr)
 {
-  return (riscv_ls_update_pair_p (prev, curr, false)
-	  || riscv_ls_update_pair_p (curr, prev, false));
+  return (riscv_ls_update_pair_p (prev, curr, false, false)
+	  || riscv_ls_update_pair_p (curr, prev, false, true));
 }
 
 /* Check for RISCV_FUSE_ADJACENT_FP_LOAD fusion.  As RISCV_FUSE_ADJACENT_LOAD,
@@ -2261,8 +2268,8 @@ riscv_fuse_adjacent_fp_store (rtx_insn *prev, rtx_insn *curr)
 static bool
 riscv_fuse_fp_ls_update (rtx_insn *prev, rtx_insn *curr)
 {
-  return (riscv_ls_update_pair_p (prev, curr, true)
-	  || riscv_ls_update_pair_p (curr, prev, true));
+  return (riscv_ls_update_pair_p (prev, curr, true, false)
+	  || riscv_ls_update_pair_p (curr, prev, true, true));
 }
 
 /* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
