@@ -2274,6 +2274,17 @@ riscv_fuse_fp_ls_update (rtx_insn *prev, rtx_insn *curr)
 	      && !riscv_ls_update_alu_feeds_mem_p (prev, curr)));
 }
 
+static bool
+riscv_lui_relaxed_away_p (rtx src)
+{
+  if (!riscv_mrelax || GET_CODE (src) != HIGH)
+    return false;
+
+  rtx base, offset;
+  split_const (XEXP (src, 0), &base, &offset);
+  return SYMBOL_REF_P (base) && SYMBOL_REF_SMALL_P (base);
+}
+
 /* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
    an integer store.  */
 
@@ -2288,7 +2299,9 @@ riscv_lui_st_pair_p (rtx_insn *lui, rtx_insn *store, rtx lui_set)
     return false;
 
   rtx src = SET_SRC (lui_set);
-  return ((get_attr_type (lui) == TYPE_MOVE && GET_CODE (src) == HIGH)
+  return ((get_attr_type (lui) == TYPE_MOVE
+	   && GET_CODE (src) == HIGH
+	   && !riscv_lui_relaxed_away_p (src))
 	  || (CONST_INT_P (src)
 	      && LUI_NONZERO_OPERAND (INTVAL (src))));
 }
@@ -2359,7 +2372,7 @@ riscv_fuse_lui_ld_independent_p (rtx_insn *lui, rtx_insn *load)
     return false;
 
   rtx src = SET_SRC (lui_set);
-  return (GET_CODE (src) == HIGH
+  return ((GET_CODE (src) == HIGH && !riscv_lui_relaxed_away_p (src))
 	  || (CONST_INT_P (src)
 	      && LUI_NONZERO_OPERAND (INTVAL (src))));
 }
