@@ -2226,6 +2226,13 @@ riscv_fuse_adjacent_store (rtx_insn *prev, rtx_insn *curr)
   return riscv_fuse_mem_pair_p (prev, curr, RISCV_FUSE_ADJACENT_STORE);
 }
 
+static bool
+riscv_ls_update_alu_feeds_mem_p (rtx_insn *alu, rtx_insn *mem)
+{
+  rtx alu_set = single_set (alu);
+  return alu_set && reg_referenced_p (SET_DEST (alu_set), PATTERN (mem));
+}
+
 /* Check for RISCV_FUSE_LS_UPDATE fusion: an integer load or store and an
    integer ALU instruction that reads the base register of the access, in
    either order.  See riscv_ls_update_pair_p for the exact constraints.  */
@@ -2234,7 +2241,8 @@ static bool
 riscv_fuse_ls_update (rtx_insn *prev, rtx_insn *curr)
 {
   return (riscv_ls_update_pair_p (prev, curr, false)
-	  || riscv_ls_update_pair_p (curr, prev, false));
+	  || (riscv_ls_update_pair_p (curr, prev, false)
+	      && !riscv_ls_update_alu_feeds_mem_p (prev, curr)));
 }
 
 /* Check for RISCV_FUSE_ADJACENT_FP_LOAD fusion.  As RISCV_FUSE_ADJACENT_LOAD,
@@ -2262,7 +2270,8 @@ static bool
 riscv_fuse_fp_ls_update (rtx_insn *prev, rtx_insn *curr)
 {
   return (riscv_ls_update_pair_p (prev, curr, true)
-	  || riscv_ls_update_pair_p (curr, prev, true));
+	  || (riscv_ls_update_pair_p (curr, prev, true)
+	      && !riscv_ls_update_alu_feeds_mem_p (prev, curr)));
 }
 
 /* Return true if LUI, whose single set is LUI_SET, is a lui and STORE is
