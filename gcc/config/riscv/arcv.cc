@@ -1007,6 +1007,14 @@ arcv_sched_variable_issue (rtx_insn *insn, int more)
 	sched_state.alu_pipe_scheduled_p = 1;
     }
 
+  if (single_set (insn)
+      && (get_attr_type (insn) == TYPE_ALU_FUSED
+	  || get_attr_type (insn) == TYPE_IMUL_FUSED))
+    {
+      sched_state.alu_pipe_scheduled_p = 1;
+      more -= 1;
+    }
+
   riscv_last_scheduled_insn = insn;
   riscv_cached_can_issue_more = more - 1;
 
